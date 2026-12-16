@@ -89,7 +89,7 @@ let located_sample per_file_samples id_counter file query_type data run_queries
       id_counter
   | Some (samples, new_id_counter) -> (
       match
-        Samples.analyze ~run_queries ~init_cache ~merlin ~repeats ~stream:write
+        Runner.analyze ~run_queries ~init_cache ~merlin ~repeats ~stream:write
           ~filter_outliers ~verbose samples
       with
       | Ok () -> new_id_counter

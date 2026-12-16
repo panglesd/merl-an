@@ -1,6 +1,12 @@
 open! Import
 
-type t
+type sample = { id : int; sample : Location.t * Ppxlib.Longident.t option }
+
+type t = {
+  samples : sample list;
+  file : File.t;
+  query_type : Merlin.Query_type.t;
+}
 (** Represents a sample set on a fixed file for a fixed merlin query type. *)
 
 val generate :
@@ -16,19 +22,3 @@ val generate :
     [min per_file_samples <popultion size>] of that population with integer IDs
     starting at [id_counter]. In case of success, it returns the generated
     sample set together with an updated [id_counter]. *)
-
-val analyze :
-  run_queries:bool ->
-  init_cache:bool ->
-  merlin:Merlin.t ->
-  repeats:int ->
-  stream:(Data.sample -> unit) ->
-  filter_outliers:bool ->
-  verbose:bool ->
-  t ->
-  (unit, Logs.t) Result.t
-(** [analyze ~merlin ~repeats data samples] appends new analysis data to [data].
-    The data results from running [merlin] on the [samples] (notice that
-    [samples] also contains info on the file and on the query type the samples
-    are for); it runs the query [repeats] times. The new data is appended to
-    [data] as a side-effect. *)
