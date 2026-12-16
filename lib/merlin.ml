@@ -116,36 +116,74 @@ module Query_type = struct
     | Expand_prefix -> "expand-prefix"
     | Errors -> "errors"
 
-  type node =
-    | Longident
-    | Expression
-    | Var_pattern
-    | Module_expr
-    | Module_decl
-    | Module_type_decl
-  [@@deriving yojson]
-
   let is_global = function
     | Locate | Case_analysis | Type_enclosing | Occurrences | Complete_prefix
     | Expand_prefix ->
         false
     | Errors -> true
+end
 
-  let has_target qt target =
-    let target_nodes =
-      match qt with
-      | Locate -> [ Longident ]
-      | Case_analysis -> [ Expression; Var_pattern ]
-      | Type_enclosing ->
-          [ Expression; Module_expr; Module_decl; Module_type_decl ]
-      | Occurrences -> [ Longident ]
-      | Complete_prefix -> [ Longident ]
-      | Expand_prefix -> [ Longident ]
-      | Errors ->
-          (* ToDo: this could by type-safer!! *)
-          []
-    in
-    List.mem target target_nodes
+module Query = struct
+  type prefix = { longident : Longident.t; loc : Location.t }
+
+  type t =
+    | Case_analysis of Location.t
+    | Type_enclosing of Location.t
+    | Occurrences of Location.t
+    | Complete_prefix of prefix
+    | Expand_prefix of prefix
+    | Locate of Location.t
+    | Errors
+
+  type node =
+    | Longident of Longident.t Location.loc
+    | Expression of Location.t
+    | Var_pattern of Location.t
+    | Module_expr of Location.t
+    | Module_decl of Location.t
+    | Module_type_decl of Location.t
+
+  let query_type : t -> Query_type.t = function
+    | Case_analysis _ -> Case_analysis
+    | Type_enclosing _ -> Type_enclosing
+    | Occurrences _ -> Occurrences
+    | Complete_prefix _ -> Complete_prefix
+    | Expand_prefix _ -> Expand_prefix
+    | Locate _ -> Locate
+    | Errors -> Errors
+
+  let loc = function
+    | Case_analysis loc | Type_enclosing loc | Occurrences loc | Locate loc ->
+        loc
+    | Complete_prefix { loc; _ } | Expand_prefix { loc; _ } -> loc
+    | Errors -> Location.none
+
+  let whole_file : Query_type.t -> t option = function
+    | Errors -> Some Errors
+    | Case_analysis | Type_enclosing | Occurrences | Complete_prefix
+    | Expand_prefix | Locate ->
+        None
+
+  let of_node (query_type : Query_type.t) node =
+    match (query_type, node) with
+    | Case_analysis, (Expression loc | Var_pattern loc) ->
+        Some (Case_analysis loc)
+    | ( Type_enclosing,
+        ( Expression loc
+        | Module_expr loc
+        | Module_decl loc
+        | Module_type_decl loc ) ) ->
+        Some (Type_enclosing loc)
+    | Occurrences, Longident { loc; _ } -> Some (Occurrences loc)
+    | Complete_prefix, Longident { txt; loc } ->
+        Some (Complete_prefix { longident = txt; loc })
+    | Expand_prefix, Longident { txt; loc } ->
+        Some (Expand_prefix { longident = txt; loc })
+    | Locate, Longident { loc; _ } -> Some (Locate loc)
+    | ( ( Case_analysis | Type_enclosing | Occurrences | Complete_prefix
+        | Expand_prefix | Locate | Errors ),
+        _ ) ->
+        None
 end
 
 module Response = struct
@@ -282,93 +320,55 @@ module Cmd = struct
   let yojson_of_t cmd = `String cmd
   let to_string cmd = cmd
 
-  (* FIXME: instead of having loc optional, it would be nice to have a logic containing: if query_type is local, there's a loc; if it's global, there's none *)
-  let make ~query_type ~file ?li ?loc merlin =
-    let retrieve_loc ~query_type = function
-      | Some loc -> Ok loc
-      | None ->
-          Error
-            (Logs.Error
-               (Format.sprintf "Didn't receive a location for %s"
-                  (Query_type.to_string query_type)))
+  let make ~file ~(query : Query.t) merlin =
+    let typing_cache =
+      if Cache_workflow.disable_typing_cache merlin.cache_workflow then
+        "-use-typer-cache=no"
+      else ""
     in
-    let open Result.Syntax in
-    let* query_cmd =
-      let typing_cache =
-        if Cache_workflow.disable_typing_cache merlin.cache_workflow then
-          "-use-typer-cache=no"
-        else ""
-      in
-      match query_type with
-      | Query_type.Locate ->
-          let+ loc = retrieve_loc ~query_type loc in
+    let name = Query_type.to_string (Query.query_type query) in
+    let start = Location.print_edge Left in
+    let end_ = Location.print_edge Right in
+    let query_cmd =
+      match query with
+      | Locate loc ->
           Format.asprintf
             " %a %s -look-for ml -position '%a' %s -filename %a < %a" basic_cmd
-            merlin
-            (Query_type.to_string query_type)
-            (Location.print_edge Right)
-            loc typing_cache File.pp file File.pp file
-      | Case_analysis ->
-          let+ loc = retrieve_loc ~query_type loc in
+            merlin name end_ loc typing_cache File.pp file File.pp file
+      | Case_analysis loc ->
           Format.asprintf "%a %s -start '%a' -end '%a' %s -filename %a < %a"
-            basic_cmd merlin
-            (Query_type.to_string query_type)
-            (Location.print_edge Left) loc
-            (Location.print_edge Right)
-            loc typing_cache File.pp file File.pp file
-      | Type_enclosing ->
-          let+ loc = retrieve_loc ~query_type loc in
+            basic_cmd merlin name start loc end_ loc typing_cache File.pp file
+            File.pp file
+      | Type_enclosing loc ->
           Format.asprintf "%a %s -position '%a' -index 0 %s -filename %a < %a"
-            basic_cmd merlin
-            (Query_type.to_string query_type)
-            (Location.print_edge Right)
-            loc typing_cache File.pp file File.pp file
-      | Occurrences ->
-          let+ loc = retrieve_loc ~query_type loc in
+            basic_cmd merlin name end_ loc typing_cache File.pp file File.pp
+            file
+      | Occurrences loc ->
           Format.asprintf "%a %s -identifier-at '%a' %s -filename %a < %a"
-            basic_cmd merlin
-            (Query_type.to_string query_type)
-            (Location.print_edge Right)
-            loc typing_cache File.pp file File.pp file
-      | Complete_prefix | Expand_prefix -> (
+            basic_cmd merlin name end_ loc typing_cache File.pp file File.pp
+            file
+      | Complete_prefix { longident; loc } | Expand_prefix { longident; loc } ->
           (* TODO: for expand-prefix, it might be interesting to modify the source code to introduce an error *)
-          match li with
-          | Some li ->
-              let+ loc = retrieve_loc ~query_type loc in
-              let first_half s = String.(sub s 0 ((length s / 2) + 1)) in
-              Format.asprintf
-                "%a %s -prefix '%s' -position '%a' %s -filename %a < %a"
-                basic_cmd merlin
-                (Query_type.to_string query_type)
-                (first_half @@ Longident.name li)
-                (Location.print_edge Right)
-                loc typing_cache File.pp file File.pp file
-          | None ->
-              Error
-                (Logs.Error
-                   (Format.sprintf
-                      "The sampling workflow didn't collect info about the \
-                       longident for %s"
-                      (Query_type.to_string query_type))))
+          let first_half s = String.(sub s 0 ((length s / 2) + 1)) in
+          Format.asprintf
+            "%a %s -prefix '%s' -position '%a' %s -filename %a < %a" basic_cmd
+            merlin name
+            (first_half @@ Longident.name longident)
+            end_ loc typing_cache File.pp file File.pp file
       | Errors ->
-          Result.ok
-          @@ Format.asprintf "%a %s %s -filename %a < %a" basic_cmd merlin
-               (Query_type.to_string query_type)
-               typing_cache File.pp file File.pp file
+          Format.asprintf "%a %s %s -filename %a < %a" basic_cmd merlin name
+            typing_cache File.pp file File.pp file
     in
-    let cmd =
-      match merlin.cache_workflow with
-      (* | Cache.File_hash_diff -> *)
-      (* TODO: clean up afterwards! *)
-      (* Format.asprintf "echo '' >> %a && %s" File.pp file query_cmd *)
-      (* | Cmis_cached ->  *)
-      (* Format.asprintf "sed -i '1s/^/let () = ()\n/' %a " File.pp file *)
-      (* Format.asprintf "echo -e 'let () = ()\n$(cat %a)' > %a " File.pp file File.pp file *)
+    match merlin.cache_workflow with
+    (* | Cache.File_hash_diff -> *)
+    (* TODO: clean up afterwards! *)
+    (* Format.asprintf "echo '' >> %a && %s" File.pp file query_cmd *)
+    (* | Cmis_cached ->  *)
+    (* Format.asprintf "sed -i '1s/^/let () = ()\n/' %a " File.pp file *)
+    (* Format.asprintf "echo -e 'let () = ()\n$(cat %a)' > %a " File.pp file File.pp file *)
 
-      (* query_cmd FIXME!!! *)
-      | Full_cache | No_cache | Cmis_cached -> query_cmd
-    in
-    Result.ok cmd
+    (* query_cmd FIXME!!! *)
+    | Full_cache | No_cache | Cmis_cached -> query_cmd
 
   let some_global_cmd file merlin =
     Format.asprintf "%a errors -filename %a < %a" basic_cmd merlin File.pp file

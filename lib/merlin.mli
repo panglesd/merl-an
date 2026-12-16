@@ -52,20 +52,43 @@ module Query_type : sig
   val is_global : t -> bool
   (** Returns [true] if the query is run globally on a file; returns [false], if
       it needs a location speficied. *)
+end
 
-  (** The AST node types that can serve as target for (s)ome of the query types
-      in [t] *)
+module Query : sig
+  type prefix = { longident : Longident.t; loc : Location.t }
+
+  (** A query together with its arguments. *)
+  type t =
+    | Case_analysis of Location.t
+    | Type_enclosing of Location.t
+    | Occurrences of Location.t
+    | Complete_prefix of prefix
+    | Expand_prefix of prefix
+    | Locate of Location.t
+    | Errors
+
+  val query_type : t -> Query_type.t
+
+  val loc : t -> Location.t
+  (** The location the query acts on, or [Location.none] if it acts on the whole
+      file. *)
+
+  val whole_file : Query_type.t -> t option
+  (** The query of the given type that acts on the whole file. Returns [None] if
+      that type of query needs a location. *)
+
+  (** The AST nodes that (s)ome of the queries can act on. *)
   type node =
-    | Longident
-    | Expression
-    | Var_pattern
-    | Module_expr
-    | Module_decl
-    | Module_type_decl
+    | Longident of Longident.t Location.loc
+    | Expression of Location.t
+    | Var_pattern of Location.t
+    | Module_expr of Location.t
+    | Module_decl of Location.t
+    | Module_type_decl of Location.t
 
-  val has_target : t -> node -> bool
-  (** [has_target query_type node] checks whether [query_type] can act on AST
-      nodes of type [node] or not *)
+  val of_node : Query_type.t -> node -> t option
+  (** The query of the given type that acts on the given node. Returns [None] if
+      that type of query can't act on that node. *)
 end
 
 module Response : sig
@@ -110,17 +133,9 @@ module Cmd : sig
   val yojson_of_t : t -> Yojson.Safe.t
   val to_string : t -> string
 
-  val make :
-    query_type:Query_type.t ->
-    file:File.t ->
-    ?li:Longident.t ->
-    ?loc:Location.t ->
-    merlin ->
-    (t, Logs.t) Result.t
-  (** [make ~query_type ~file ~loc merlin] creates a concrete [ocamlmerlin]
-      command by providing the following: the query [query_type]; the target of
-      the query, i.e. the source code [file] and the location [loc] inside that
-      file; and a [Merlin.t] value [merlin] *)
+  val make : file:File.t -> query:Query.t -> merlin -> t
+  (** [make ~file ~query merlin] creates the concrete [ocamlmerlin] command that
+      runs [query] on the source code [file], using [merlin]. *)
 
   val run :
     ?verbose:bool -> repeats:int -> t -> (Response.t list, Logs.t) Result.t

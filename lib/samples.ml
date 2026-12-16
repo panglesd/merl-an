@@ -1,7 +1,6 @@
 open! Import
 
-(* FIXME: make a type out of this tuple. for that, refactor the samples-reservoir interaction. *)
-type sample = { id : int; sample : Location.t * Ppxlib.Longident.t option }
+type sample = { id : int; query : Merlin.Query.t }
 
 type t = {
   samples : sample list;
@@ -9,48 +8,38 @@ type t = {
   query_type : Merlin.Query_type.t;
 }
 
-let file_traversal ~update_reservoir query_type =
+let file_traversal visit =
   object
     inherit [bool] Ast_traverse.fold as super
 
     (* Possible FIXME: a longident such as [M.f] is only taken into account once all together as opposed to splitting it into [M] and [f]. to fix that, the parsing of the longident would have to be done manually (as opposed to further recursing it) in order to remember their individual location, which isn't reflected in the AST node*)
-    method! longident_loc { loc = new_loc; txt = new_longident } in_vb =
-      if Merlin.Query_type.(has_target query_type Longident) then
-        update_reservoir (new_loc, Some new_longident);
+    method! longident_loc longident in_vb =
+      visit (Merlin.Query.Longident longident);
       in_vb
 
     method! expression e in_vb =
-      if Merlin.Query_type.(has_target query_type Expression) then
-        update_reservoir (e.pexp_loc, None);
+      visit (Expression e.pexp_loc);
       super#expression e in_vb
 
     method! module_expr e in_vb =
-      if Merlin.Query_type.(has_target query_type Module_expr) then
-        update_reservoir (e.pmod_loc, None);
+      visit (Module_expr e.pmod_loc);
       super#module_expr e in_vb
 
     method! module_type_declaration d in_vb =
-      if Merlin.Query_type.(has_target query_type Module_type_decl) then
-        update_reservoir (d.pmtd_loc, None);
+      visit (Module_type_decl d.pmtd_loc);
       super#module_type_declaration d in_vb
 
     method! module_declaration d in_vb =
-      if Merlin.Query_type.(has_target query_type Module_decl) then
-        update_reservoir (d.pmd_loc, None);
+      visit (Module_decl d.pmd_loc);
       super#module_declaration d in_vb
 
     method! value_binding vb _ = super#value_binding vb true
 
     method! pattern p in_vb =
-      match
-        ( Merlin.Query_type.(has_target query_type Var_pattern),
-          in_vb,
-          p.ppat_desc )
-      with
-      | true, false, Ppat_var { txt = _; loc } ->
-          update_reservoir (loc, None);
-          super#pattern p false
-      | _ -> super#pattern p false
+      (match p.ppat_desc with
+      | Ppat_var { txt = _; loc } when not in_vb -> visit (Var_pattern loc)
+      | _ -> ());
+      super#pattern p false
   end
 
 let generate ~per_file_samples ~id_counter file query_type =
@@ -62,17 +51,20 @@ let generate ~per_file_samples ~id_counter file query_type =
       let str = File.filename file in
       let random_state = Reservoir.Random_state.make str in
       let reservoir =
-        Reservoir.init ~placeholder:(Location.none, None) ~random_state
+        Reservoir.init ~placeholder:Merlin.Query.Errors ~random_state
           per_file_samples
       in
-      let update_reservoir = Reservoir.update ~random_state reservoir in
-      let traverser = file_traversal ~update_reservoir query_type in
+      let visit node =
+        Merlin.Query.of_node query_type node
+        |> Option.iter (Reservoir.update ~random_state reservoir)
+      in
+      let traverser = file_traversal visit in
       let _ =
         let is_in_value_binding = false in
         traverser#structure ast is_in_value_binding
       in
       let samples =
-        let make_sample ~id sample = { id; sample } in
+        let make_sample ~id query = { id; query } in
         Reservoir.get_samples ~make_sample ~id_counter reservoir
       in
       Some ({ samples; file; query_type }, id_counter + per_file_samples)
@@ -93,8 +85,8 @@ let analyze ~run_queries ~init_cache ~merlin ~repeats ~stream ~filter_outliers
     let rec loop samples =
       match samples with
       | [] -> Ok ()
-      | { id; sample = loc, li } :: rest ->
-          let* cmd = Merlin.Cmd.make ~query_type ~file ?li ~loc merlin in
+      | { id; query } :: rest ->
+          let cmd = Merlin.Cmd.make ~file ~query merlin in
           let fltr_outliers responses =
             let open Merlin.Response in
             (* If init_cache is false, then we don't want to filter the first response as it
@@ -125,6 +117,7 @@ let analyze ~run_queries ~init_cache ~merlin ~repeats ~stream ~filter_outliers
               if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
               Ok [])
           in
+          let loc = Merlin.Query.loc query in
           stream { Data.id; responses; cmd; file; loc; query_type };
           loop rest
     in

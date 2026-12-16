@@ -52,28 +52,26 @@ let files_to_sample_from total_samples all_files per_file_samples =
       let make_sample ~id:_ file = file in
       Reservoir.get_samples ~make_sample ~id_counter:1 reservoir
 
-let sample_global_query query_type file merlin run_queries verbose repeats data
-    write id_counter =
-  let d =
-    let* cmd = Merlin.Cmd.make ~query_type ~file merlin in
-    if run_queries then
-      let+ responses = Merlin.Cmd.run ~verbose ~repeats cmd in
-      (cmd, responses)
+let global_sample query file merlin run_queries verbose repeats data write
+    id_counter =
+  let cmd = Merlin.Cmd.make ~file ~query merlin in
+  let responses =
+    if run_queries then Merlin.Cmd.run ~verbose ~repeats cmd
     else (
       if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
-      Ok (cmd, []))
+      Ok [])
   in
-  match d with
+  match responses with
   | Error log -> Data.persist_logs ~log data
-  | Ok (cmd, responses) ->
+  | Ok responses ->
       write
         {
           Data.id = id_counter;
           responses;
           cmd;
           file;
-          loc = Location.none;
-          query_type;
+          loc = Merlin.Query.loc query;
+          query_type = Merlin.Query.query_type query;
         }
 
 let located_sample per_file_samples id_counter file query_type data run_queries
@@ -124,15 +122,14 @@ let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   let run_queries = Data.run_queries data in
   let write = Progress.wrap_write progress (Data.write data) in
   let stream_query_data id_counter (file, query_type) =
-    if Merlin.Query_type.is_global query_type then
-      let () =
-        sample_global_query query_type file merlin run_queries verbose repeats
-          data write id_counter
-      in
-      id_counter + 1
-    else
-      located_sample per_file_samples id_counter file query_type data
-        run_queries init_cache merlin repeats write filter_outliers verbose
+    match Merlin.Query.whole_file query_type with
+    | Some query ->
+        global_sample query file merlin run_queries verbose repeats data write
+          id_counter;
+        id_counter + 1
+    | None ->
+        located_sample per_file_samples id_counter file query_type data
+          run_queries init_cache merlin repeats write filter_outliers verbose
   in
   let _last_sample_id =
     (* The traversal is done in files -> query_types order. *)
