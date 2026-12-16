@@ -10,14 +10,6 @@ type sample = {
   query_type : Merlin.Query_type.t;
 }
 
-type behavior_config = { full : bool; distilled_data : bool }
-
-type backend =
-  | Performance
-  | Behavior of behavior_config
-  | Benchmark
-  | Commands
-
 let performances_file = Fpath.v "performances.json"
 let query_responses_file = Fpath.v "query_responses.json"
 let commands_file = Fpath.v "commands.json"
@@ -116,11 +108,7 @@ module Performance = struct
         - the way the cache is being initialized for that query
         - the way the query is run
   *)
-  type t = {
-    performances : out_channel;
-    query_responses : out_channel;
-    merlin : Merlin.t;
-  }
+  type t = { performances : out_channel; query_responses : out_channel }
 
   let all_files =
     [
@@ -151,7 +139,7 @@ module Performance = struct
     with_open_channels (fun open_channel ->
         let performances = open_channel data_dir performances_file in
         let query_responses = open_channel data_dir query_responses_file in
-        let t = { performances; query_responses; merlin } in
+        let t = { performances; query_responses } in
         Fun.protect
           ~finally:(fun () ->
             write_single Merlin.pp data_dir merlin_file merlin;
@@ -202,7 +190,7 @@ module Behavior = struct
               write_json_line oc Schema.Distilled_data.pp new_entry
         | _ -> (*FIXME*) ())
 
-  let with_channels config ~data_dir f =
+  let with_channels (config : Mode.behavior_config) ~data_dir f =
     with_open_channels (fun open_channel ->
         let full_responses =
           if config.full then Some (open_channel data_dir full_responses_file)
@@ -218,11 +206,7 @@ module Behavior = struct
 end
 
 module Benchmark = struct
-  type t = {
-    bench : Schema.Benchmark_summary.t;
-    query_responses : out_channel;
-    merlin : Merlin.t;
-  }
+  type t = { bench : Schema.Benchmark_summary.t; query_responses : out_channel }
 
   let all_files =
     [ bench_file; query_responses_file; commands_file; logs_file; merlin_file ]
@@ -258,11 +242,7 @@ module Benchmark = struct
     with_open_channels (fun open_channel ->
         let query_responses = open_channel data_dir query_responses_file in
         let t =
-          {
-            bench = { results = Schema.StringMap.empty };
-            query_responses;
-            merlin;
-          }
+          { bench = { results = Schema.StringMap.empty }; query_responses }
         in
         Fun.protect
           ~finally:(fun () ->
@@ -280,15 +260,6 @@ type b =
 (* TODO: should probably also contain `repeats` and all the other means of configuration  *)
 type t = { commands : out_channel; logs : out_channel; backend : b }
 
-let init_cache t =
-  match t.backend with
-  | Perf p -> Merlin.is_server p.merlin
-  | Behav _ | Cmds -> false
-  | Bench b -> Merlin.is_server b.merlin
-
-let run_queries t =
-  match t.backend with Perf _ | Behav _ | Bench _ -> true | Cmds -> false
-
 let write t sample =
   match t.backend with
   | Cmds -> write_plain_command t.commands sample.cmd
@@ -302,22 +273,22 @@ let write t sample =
 
 let persist_logs ~log t = persist_logs ~log t.logs
 
-let files = function
+let files : Mode.t -> _ = function
   | Performance -> Performance.all_files
   | Behavior _ -> Behavior.all_files
   | Benchmark -> Benchmark.all_files
   | Commands -> [ cmd_file; logs_file ]
 
-let with_channels backend ~data_dir ~merlin ~proj_paths f =
+let with_channels (mode : Mode.t) ~data_dir ~merlin ~proj_paths f =
   with_open_channels (fun open_channel ->
       let commands =
-        match backend with
+        match mode with
         | Commands -> open_channel data_dir cmd_file
         | _ -> open_channel data_dir commands_file
       in
       let logs = open_channel data_dir logs_file in
       let run backend = f { commands; logs; backend } in
-      match backend with
+      match mode with
       | Performance ->
           Performance.with_channels ~data_dir ~merlin ~proj_paths (fun p ->
               run (Perf p))

@@ -115,16 +115,16 @@ let located_sample per_file_samples id_counter file query_type data run_queries
           Data.persist_logs ~log data;
           new_id_counter)
 
-let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
+let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
     ~per_file_samples ~total_samples ~query_types ~filter_outliers ~extensions
     ~force_yes ~verbose =
   let merlin_path = Fpath.v merlin_path in
   let merlin = Merlin.make merlin_path cache_workflow in
   let proj_path dir =
     let path = Fpath.v dir in
-    match backend with
-    | Data.Commands -> Fpath.(normalize (v (Sys.getcwd ()) // path))
-    | Performance | Behavior _ | Benchmark -> path
+    if Mode.absolute_paths mode then
+      Fpath.(normalize (v (Sys.getcwd ()) // path))
+    else path
   in
   let* data_dir = data_dir_of_config proj_dirs proj_path data_dir in
   let proj_paths = List.map proj_path proj_dirs in
@@ -135,11 +135,11 @@ let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   Fun.protect ~finally:(fun () ->
       if Merlin.is_server merlin then Merlin.stop_server merlin else ())
   @@ fun () ->
-  let* () = prepare_data_dir ~force_yes data_dir (Data.files backend) in
-  Data.with_channels backend ~data_dir ~merlin ~proj_paths @@ fun data ->
+  let* () = prepare_data_dir ~force_yes data_dir (Data.files mode) in
+  Data.with_channels mode ~data_dir ~merlin ~proj_paths @@ fun data ->
   let* () = check_merlin_setup files verbose merlin force_yes data in
-  let init_cache = Data.init_cache data in
-  let run_queries = Data.run_queries data in
+  let init_cache = Mode.warm_up_cache mode && Merlin.is_server merlin in
+  let run_queries = Mode.run_queries mode in
   let write = Progress.wrap_write progress (Data.write data) in
   let stream_query_data id_counter (file, query_type) =
     if Merlin.Query_type.is_global query_type then

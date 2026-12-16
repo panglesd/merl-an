@@ -10,42 +10,24 @@ type sample = {
   query_type : Merlin.Query_type.t;
 }
 
-type behavior_config = { full : bool; distilled_data : bool }
-
-(** The kind of analysis to run. *)
-type backend =
-  | Performance
-      (** measures latency, query execution times, and cache hit/miss rates
-          across queries. *)
-  | Behavior of behavior_config
-      (** tests whether changes to merlin modify its responses. *)
-  | Benchmark  (** runs queries and aggregates the results into a benchmark*)
-  | Commands  (** dumps the generated merlin commands without running them. *)
-
 type t
 (** The streaming channels and configuration used to collect and write analysis
     data. *)
 
-val files : backend -> Fpath.t list
-(** The files written by the given backend, relative to the data directory. *)
+val files : Mode.t -> Fpath.t list
+(** The files written by the given mode, relative to the data directory. *)
 
 val with_channels :
-  backend ->
+  Mode.t ->
   data_dir:Fpath.t ->
   merlin:Merlin.t ->
   proj_paths:Fpath.t list ->
   (t -> 'a) ->
   'a
-(** [with_channels backend ~data_dir ~merlin ~proj_paths f] returns the result
-    of running [f] with a data instance and initialized streaming channels.
+(** [with_channels mode ~data_dir ~merlin ~proj_paths f] returns the result of
+    running [f] with a data instance and initialized streaming channels.
     Streaming channels are guaranteed to be closed after [f] finishes.
     [data_dir] must exist. *)
-
-val init_cache : t -> bool
-(** Returns whether the cache should be initialized for this backend. *)
-
-val run_queries : t -> bool
-(** Returns whether Merlin queries should be executed for this backend. *)
 
 val write : t -> sample -> unit
 (** Write analysis data of one sample to the streaming channels. *)
