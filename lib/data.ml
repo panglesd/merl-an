@@ -27,6 +27,7 @@ let merlin_file = Fpath.v "merlin.json"
 let full_responses_file = Fpath.v "full_responses.json"
 let distilled_data_file = Fpath.v "distilled_data.json"
 let bench_file = Fpath.v "bench.json"
+let metadata_file = Fpath.v "metadata.json"
 
 let write_json_line oc pp data =
   let ppf = Format.formatter_of_out_channel oc in
@@ -57,57 +58,36 @@ let write_single pp data_dir file_name data =
 
 let persist_logs ~log logs_channel = write_json_line logs_channel Logs.pp log
 
-module P = struct
-  type t = {
-    sample_id : int;
-    timings : int list;
-    max_timing : int;
-    file : File.t;
-    query_type : Merlin.Query_type.t;
-    loc : Location.t;
-  }
-  [@@deriving yojson_of]
+let write_query_response oc ~id ~cmd ~responses =
+  let responses =
+    List.map
+      (fun resp ->
+        Merlin.Response.(
+          crop_arbitrary_keys [ "value" ] @@ strip_location @@ resp))
+      responses
+  in
+  write_json_line oc Schema.Query_response.pp { sample_id = id; cmd; responses }
 
-  (* FIXME: print each of the sample repeats in a separate json field *)
-  let pp ppf data =
-    Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t data))
-end
+let write_json_command oc ~id ~cmd =
+  write_json_line oc Schema.Command.pp { sample_id = id; cmd }
 
-module Query_response = struct
-  type t = {
-    sample_id : int;
-    cmd : Merlin.Cmd.t;
-    responses : Merlin.Response.t list;
-  }
-  [@@deriving yojson_of]
+let write_plain_command oc cmd =
+  let ppf = Format.formatter_of_out_channel oc in
+  Format.fprintf ppf "%s\n%!" (Merlin.Cmd.to_string cmd)
 
-  (* FIXME: print the sample repeats in a separate json field *)
-  let pp ppf data =
-    Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t data))
+let get_date () =
+  let epoch = Unix.time () |> Ptime.of_float_s |> Option.get in
+  let (year, month, day), _ = Ptime.to_date_time epoch in
+  Printf.sprintf "%i/%i/%i" day month year
 
-  let write_stripped oc ~id ~cmd ~responses =
-    let responses =
-      List.map
-        (fun resp ->
-          Merlin.Response.(
-            crop_arbitrary_keys [ "value" ] @@ strip_location @@ resp))
-        responses
-    in
-    write_json_line oc pp { sample_id = id; cmd; responses }
-end
-
-module Command = struct
-  type t = { sample_id : int; cmd : Merlin.Cmd.t } [@@deriving yojson_of]
-
-  let pp ppf data =
-    Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t data))
-
-  let write oc ~id ~cmd = write_json_line oc pp { sample_id = id; cmd }
-
-  let write_cmd oc (cmd : Merlin.Cmd.t) =
-    let ppf = Format.formatter_of_out_channel oc in
-    Format.fprintf ppf "%s\n%!" (Merlin.Cmd.to_string cmd)
-end
+let write_metadata ~data_dir ~proj_paths ~merlin =
+  write_single Schema.Metadata.pp data_dir metadata_file
+    {
+      total_time = Sys.time ();
+      date = Some (get_date ());
+      proj = List.map Fpath.to_string proj_paths;
+      merlin;
+    }
 
 let extract_timings responses =
   let rec loop ~max_timing ~responses ~timings = function
@@ -120,143 +100,6 @@ let extract_timings responses =
         loop ~max_timing ~timings ~responses rest
   in
   loop ~max_timing:Int.min_int ~responses:[] ~timings:[] responses
-
-module Benchmark_metric = struct
-  type t = { name : string; value : int list; units : string }
-  [@@deriving yojson_of]
-end
-
-module StringMap = Map.Make (String)
-
-module Benchmark_result = struct
-  type t = { name : string; metrics : Benchmark_metric.t StringMap.t }
-
-  let update (result : t) (metric : Benchmark_metric.t) =
-    let f x =
-      match x with
-      | Some (me : Benchmark_metric.t) ->
-          Some { me with value = List.append metric.value me.value }
-      | None -> Some metric
-    in
-    { result with metrics = StringMap.update metric.name f result.metrics }
-
-  let create name (metric : Benchmark_metric.t) =
-    { name; metrics = StringMap.add metric.name metric StringMap.empty }
-
-  (* TODO: Figure out a way to remove intermediate type *)
-  type t1 = { name : string; metrics : Benchmark_metric.t list }
-  [@@deriving yojson_of]
-
-  let convert ({ name; metrics } : t) =
-    { name; metrics = StringMap.bindings metrics |> List.map snd }
-end
-
-module Benchmark_summary = struct
-  type t = { mutable results : Benchmark_result.t StringMap.t }
-
-  (* TODO: Figure out a way to remove intermediate type *)
-  type t1 = { results : Benchmark_result.t1 list } [@@deriving yojson_of]
-
-  let pp ppf data =
-    let convert ({ results } : t) =
-      {
-        results =
-          StringMap.bindings results
-          |> List.map (fun (_, r) -> Benchmark_result.convert r);
-      }
-    in
-    Format.fprintf ppf "%s%!"
-      (Yojson.Safe.to_string (yojson_of_t1 (convert data)))
-end
-
-module Metadata = struct
-  type t = {
-    date : string option;
-    proj : string list;
-    total_time : float; (* query_time : float; *)
-    merlin : Merlin.t;
-  }
-  [@@deriving yojson_of]
-
-  let file_name = Fpath.v "metadata.json"
-
-  let pp ppf data =
-    Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t data))
-
-  let get_date () =
-    let epoch = Unix.time () |> Ptime.of_float_s |> Option.get in
-    let (year, month, day), _ = Ptime.to_date_time epoch in
-    Printf.sprintf "%i/%i/%i" day month year
-
-  let produce_and_write ~data_dir ~proj_paths ~merlin =
-    let metadata =
-      let total_time = Sys.time () in
-      let date = Some (get_date ()) in
-      {
-        date;
-        proj = List.map Fpath.to_string proj_paths;
-        total_time;
-        merlin;
-        (* query_time; *)
-      }
-    in
-    write_single pp data_dir file_name metadata
-end
-
-module Distilled_data = struct
-  type t = {
-    sample_id : int;
-    cmd : Merlin.Cmd.t;
-    return : Merlin.Response.return_class option;
-    query_num : int option;
-  }
-  [@@deriving yojson_of]
-
-  (* FIXME: print the sample repeats in a separate json field *)
-  let pp ppf data =
-    Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t data))
-end
-
-(* module Files = struct
-     type kind = Ml | Mli
-     type t = {
-       file_id : string (* could be the hash of the content *)
-       name : string option (* None, when using [--sanitize] *)
-       len : int;
-       functor_depth : int;
-       num_first_class_modules : int;
-       cmi_deps : t list; (* note: probably not a good idea to have t itself... *)
-       cmt_deps : t list; (* note: probably not a good idea to have t itself... *)
-       commit_sha : string option;
-     }
-     let get_commit_sha ~proj_path =
-        let cmd = "git rev-parse HEAD" in
-        try
-          let cwd = Unix.getcwd () in
-          Unix.chdir @@ Fpath.to_string proj_path;
-          let ic = Unix.open_process_in cmd in
-          Unix.chdir cwd;
-          match input_line ic with
-          | sha -> Ok sha
-          | exception exc ->
-              let err =
-                Logs.Warning
-                  (Format.sprintf
-                     "Warning: something went wrong trying to get the commit sha \
-                      of the source code project: %s"
-                     (Printexc.to_string exc))
-              in
-              Error err
-        with exc ->
-          let err =
-            Logs.Warning
-              (Format.sprintf
-                 "Warning: something went wrong trying to get the commit sha of \
-                  the source code project: %s"
-                 (Printexc.to_string exc))
-          in
-          Error err
-   end *)
 
 module Performance = struct
   (* TODO: add more data/restructure data, such as:
@@ -281,7 +124,7 @@ module Performance = struct
 
   let all_files =
     [
-      Metadata.file_name;
+      metadata_file;
       performances_file;
       query_responses_file;
       commands_file;
@@ -292,10 +135,17 @@ module Performance = struct
   let write_analysis_data t { id; responses; cmd; file; loc; query_type } =
     let max_timing, timings, responses = extract_timings responses in
     let perf_data =
-      { P.sample_id = id; timings; max_timing; file; query_type; loc }
+      {
+        Schema.Performance.sample_id = id;
+        timings;
+        max_timing;
+        file;
+        query_type;
+        loc;
+      }
     in
-    write_json_line t.performances P.pp perf_data;
-    Query_response.write_stripped t.query_responses ~id ~cmd ~responses
+    write_json_line t.performances Schema.Performance.pp perf_data;
+    write_query_response t.query_responses ~id ~cmd ~responses
 
   let with_channels ~data_dir ~merlin ~proj_paths f =
     with_open_channels (fun open_channel ->
@@ -305,7 +155,7 @@ module Performance = struct
         Fun.protect
           ~finally:(fun () ->
             write_single Merlin.pp data_dir merlin_file merlin;
-            Metadata.produce_and_write ~data_dir ~proj_paths ~merlin)
+            write_metadata ~data_dir ~proj_paths ~merlin)
           (fun () -> f t))
 end
 
@@ -330,8 +180,8 @@ module Behavior = struct
                 @@ strip_location @@ resp))
             responses
         in
-        let resp = { Query_response.sample_id = id; cmd; responses } in
-        write_json_line oc Query_response.pp resp);
+        let resp = { Schema.Query_response.sample_id = id; cmd; responses } in
+        write_json_line oc Schema.Query_response.pp resp);
     t.distilled_data
     |> Option.iter (fun oc ->
         match responses with
@@ -347,9 +197,9 @@ module Behavior = struct
             let query_num = opt_and_log (Merlin.Response.get_query_num resp) in
             if Option.is_some return || Option.is_some query_num then
               let new_entry =
-                { Distilled_data.sample_id = id; return; query_num; cmd }
+                { Schema.Distilled_data.sample_id = id; return; query_num; cmd }
               in
-              write_json_line oc Distilled_data.pp new_entry
+              write_json_line oc Schema.Distilled_data.pp new_entry
         | _ -> (*FIXME*) ())
 
   let with_channels config ~data_dir f =
@@ -369,7 +219,7 @@ end
 
 module Benchmark = struct
   type t = {
-    bench : Benchmark_summary.t;
+    bench : Schema.Benchmark_summary.t;
     query_responses : out_channel;
     merlin : Merlin.t;
   }
@@ -381,7 +231,7 @@ module Benchmark = struct
     let _max_timing, timings, responses = extract_timings responses in
     let metric =
       {
-        Benchmark_metric.name = Merlin.Query_type.to_string query_type;
+        Schema.Benchmark_metric.name = Merlin.Query_type.to_string query_type;
         value = timings;
         units = "ms";
       }
@@ -389,30 +239,34 @@ module Benchmark = struct
     (* TODO: Pass it instead of hardcoding *)
     let cache_workflow = Merlin.Cache_workflow.Full_cache in
     let upd = function
-      | Some x -> Some (Benchmark_result.update x metric)
+      | Some x -> Some (Schema.Benchmark_result.update x metric)
       | None ->
           Some
-            (Benchmark_result.create
+            (Schema.Benchmark_result.create
                (Merlin.Cache_workflow.to_string cache_workflow)
                metric)
     in
     let result =
-      StringMap.update
+      Schema.StringMap.update
         (Merlin.Cache_workflow.to_string cache_workflow)
         upd t.bench.results
     in
     t.bench.results <- result;
-    Query_response.write_stripped t.query_responses ~id ~cmd ~responses
+    write_query_response t.query_responses ~id ~cmd ~responses
 
   let with_channels ~data_dir ~merlin f =
     with_open_channels (fun open_channel ->
         let query_responses = open_channel data_dir query_responses_file in
         let t =
-          { bench = { results = StringMap.empty }; query_responses; merlin }
+          {
+            bench = { results = Schema.StringMap.empty };
+            query_responses;
+            merlin;
+          }
         in
         Fun.protect
           ~finally:(fun () ->
-            write_single Benchmark_summary.pp data_dir bench_file t.bench;
+            write_single Schema.Benchmark_summary.pp data_dir bench_file t.bench;
             write_single Merlin.pp data_dir merlin_file merlin)
           (fun () -> f t))
 end
@@ -437,9 +291,9 @@ let run_queries t =
 
 let write t sample =
   match t.backend with
-  | Cmds -> Command.write_cmd t.commands sample.cmd
+  | Cmds -> write_plain_command t.commands sample.cmd
   | _ -> (
-      Command.write t.commands ~id:sample.id ~cmd:sample.cmd;
+      write_json_command t.commands ~id:sample.id ~cmd:sample.cmd;
       match t.backend with
       | Perf p -> Performance.write_analysis_data p sample
       | Behav b -> Behavior.write_analysis_data b sample t.logs
