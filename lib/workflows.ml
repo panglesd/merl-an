@@ -39,6 +39,24 @@ let data_dir_of_config proj_dirs proj_path data_dir =
       let ts = Int.to_string @@ Int.of_float @@ Unix.time () in
       Fpath.v ("data/" ^ proj_name ^ "+" ^ ts)
 
+let prepare_data_dir ~force_yes data_dir files =
+  let question =
+    Format.asprintf
+      "Your data directory %a already exists, so the data in there will be \
+       overridden. Sure you want to proceed?"
+      Fpath.pp data_dir
+  in
+  if
+    Data_dir.exists data_dir
+    && not (Prompt.ask_yn ~question ~default:Yes ~force_yes)
+  then Error (`Msg "Operation cancelled.\n")
+  else
+    match Data_dir.prepare data_dir files with
+    | Ok () -> Ok ()
+    | Error `Not_writable ->
+        Format.eprintf "It's not possible to write to the data files\n%!";
+        exit 20
+
 let files_to_sample_from total_samples all_files per_file_samples =
   match total_samples with
   | None -> all_files
@@ -117,8 +135,8 @@ let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   Fun.protect ~finally:(fun () ->
       if Merlin.is_server merlin then Merlin.stop_server merlin else ())
   @@ fun () ->
-  Data.with_data ~backend ~force_yes ~merlin ~data_dir ~proj_paths
-  @@ fun data ->
+  let* () = prepare_data_dir ~force_yes data_dir (Data.files backend) in
+  Data.with_channels backend ~data_dir ~merlin ~proj_paths @@ fun data ->
   let* () = check_merlin_setup files verbose merlin force_yes data in
   let init_cache = Data.init_cache data in
   let run_queries = Data.run_queries data in

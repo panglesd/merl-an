@@ -417,47 +417,6 @@ module Benchmark = struct
           (fun () -> f t))
 end
 
-let create_dir_recursively ~force_yes data_path =
-  let dir = Fpath.to_string data_path in
-  let question =
-    Format.asprintf
-      "Your data directory %a already exists, so the data in there will be \
-       overridden. Sure you want to proceed?"
-      Fpath.pp data_path
-  in
-  if
-    Sys.file_exists dir && not Prompt.(ask_yn ~question ~default:Yes ~force_yes)
-  then Error (`Msg "Operation cancelled.\n")
-  else
-    let rec get_all_subpaths acc = function
-      | _ :: rest as all ->
-          let acc = String.concat "/" (List.rev all) :: acc in
-          get_all_subpaths acc rest
-      | [] -> acc
-    in
-
-    Fpath.segs data_path |> List.rev |> get_all_subpaths []
-    |> List.iter (fun dir -> try Sys.mkdir dir 0o777 with _ -> ())
-    |> Result.ok
-
-let create_files dir files =
-  List.iter
-    (fun fn ->
-      let path = Fpath.(to_string @@ append dir fn) in
-      let descr = Unix.openfile path [ Unix.O_CREAT ] 0o777 in
-      Unix.close descr)
-    files
-
-let some_file_isnt_writable data_path files =
-  List.exists
-    (fun fn ->
-      match open_out Fpath.(to_string @@ append data_path fn) with
-      | exception _ -> true
-      | oc ->
-          close_out_noerr oc;
-          false)
-    files
-
 type b =
   | Perf of Performance.t
   | Behav of Behavior.t
@@ -489,7 +448,7 @@ let write t sample =
 
 let persist_logs ~log t = persist_logs ~log t.logs
 
-let all_files = function
+let files = function
   | Performance -> Performance.all_files
   | Behavior _ -> Behavior.all_files
   | Benchmark -> Benchmark.all_files
@@ -513,14 +472,3 @@ let with_channels backend ~data_dir ~merlin ~proj_paths f =
       | Benchmark ->
           Benchmark.with_channels ~data_dir ~merlin (fun b -> run (Bench b))
       | Commands -> run Cmds)
-
-(* TODO: this shouldn't be only exactly data_dir, but all configuration data. and the data should be stored in Data.t as well*)
-let with_data ~backend ~force_yes ~merlin ~data_dir ~proj_paths f =
-  let open Result.Syntax in
-  let* () = create_dir_recursively ~force_yes data_dir in
-  let data_files = all_files backend in
-  create_files data_dir data_files;
-  if some_file_isnt_writable data_dir data_files then (
-    Format.eprintf "It's not possible to write to the data files\n%!";
-    exit 20)
-  else with_channels backend ~data_dir ~merlin ~proj_paths f

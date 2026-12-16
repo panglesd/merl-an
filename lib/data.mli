@@ -26,20 +26,20 @@ type t
 (** The streaming channels and configuration used to collect and write analysis
     data. *)
 
-(* TODO: this shouldn't be only exactly merlin and data_dir, but all configuration data. and the data should be stored in Data.t as well*)
-val with_data :
-  backend:backend ->
-  force_yes:bool ->
-  merlin:Merlin.t ->
+val files : backend -> Fpath.t list
+(** The files written by the given backend, relative to the data directory. *)
+
+val with_channels :
+  backend ->
   data_dir:Fpath.t ->
+  merlin:Merlin.t ->
   proj_paths:Fpath.t list ->
-  (t -> ('a, ([> Rresult.R.msg ] as 'b)) result) ->
-  ('a, 'b) result
-(** [with_data ~backend ~force_yes ~merlin ~data_dir ~proj_paths f] returns the
-    result of running [f] with a data instance and initialized streaming
-    channels. Streaming channels are guaranteed to be closed after [f] finishes.
-    Returns an error if [data_dir] already exists and the user decides to abort.
-*)
+  (t -> 'a) ->
+  'a
+(** [with_channels backend ~data_dir ~merlin ~proj_paths f] returns the result
+    of running [f] with a data instance and initialized streaming channels.
+    Streaming channels are guaranteed to be closed after [f] finishes.
+    [data_dir] must exist. *)
 
 val init_cache : t -> bool
 (** Returns whether the cache should be initialized for this backend. *)
