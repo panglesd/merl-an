@@ -1,15 +1,5 @@
 open! Import
 
-(* FIXME: this type should be split into several types and renamed *)
-type sample = {
-  id : int;
-  responses : Merlin.Response.t list;
-  cmd : Merlin.Cmd.t;
-  file : File.t;
-  loc : Location.t;
-  query_type : Merlin.Query_type.t;
-}
-
 type behavior_config = { full : bool; distilled_data : bool }
 
 (** The kind of analysis to run. *)
@@ -47,8 +37,12 @@ val init_cache : t -> bool
 val run_queries : t -> bool
 (** Returns whether Merlin queries should be executed for this backend. *)
 
-val write : t -> sample -> unit
-(** Write analysis data of one sample to the streaming channels. *)
+val write_command : t -> id:int -> cmd:Merlin.Cmd.t -> unit
+(** Write a command to the streaming channels. *)
+
+val write_result : t -> Runner.result -> unit
+(** Write the command and the analysis data of one result to the streaming
+    channels. *)
 
 val persist_logs : log:Logs.t -> t -> unit
 (** Append the log to the logs output stream. *)

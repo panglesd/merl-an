@@ -1,15 +1,5 @@
 open! Import
 
-(* FIXME: this type should be split into several types and renamed *)
-type sample = {
-  id : int;
-  responses : Merlin.Response.t list;
-  cmd : Merlin.Cmd.t;
-  file : File.t;
-  loc : Location.t;
-  query_type : Merlin.Query_type.t;
-}
-
 type behavior_config = { full : bool; distilled_data : bool }
 
 type backend =
@@ -289,7 +279,10 @@ module Performance = struct
       merlin_file;
     ]
 
-  let write_analysis_data t { id; responses; cmd; file; loc; query_type } =
+  let write_analysis_data t
+      { Runner.sample = { id; file; query }; cmd; responses } =
+    let query_type = Merlin.Query.query_type query in
+    let loc = Merlin.Query.loc query in
     let max_timing, timings, responses = extract_timings responses in
     let perf_data =
       { P.sample_id = id; timings; max_timing; file; query_type; loc }
@@ -318,7 +311,8 @@ module Behavior = struct
   let all_files =
     [ full_responses_file; distilled_data_file; commands_file; logs_file ]
 
-  let write_analysis_data t { id; responses; cmd; _ } logs_channel =
+  let write_analysis_data t { Runner.sample = { id; _ }; cmd; responses }
+      logs_channel =
     t.full_responses
     |> Option.iter (fun oc ->
         let responses =
@@ -377,11 +371,13 @@ module Benchmark = struct
   let all_files =
     [ bench_file; query_responses_file; commands_file; logs_file; merlin_file ]
 
-  let write_analysis_data t { id; responses; cmd; query_type; _ } =
+  let write_analysis_data t { Runner.sample = { id; query; _ }; cmd; responses }
+      =
     let _max_timing, timings, responses = extract_timings responses in
     let metric =
       {
-        Benchmark_metric.name = Merlin.Query_type.to_string query_type;
+        Benchmark_metric.name =
+          Merlin.Query_type.to_string (Merlin.Query.query_type query);
         value = timings;
         units = "ms";
       }
@@ -476,16 +472,18 @@ let init_cache t =
 let run_queries t =
   match t.backend with Perf _ | Behav _ | Bench _ -> true | Cmds -> false
 
-let write t sample =
+let write_command t ~id ~cmd =
   match t.backend with
-  | Cmds -> Command.write_cmd t.commands sample.cmd
-  | _ -> (
-      Command.write t.commands ~id:sample.id ~cmd:sample.cmd;
-      match t.backend with
-      | Perf p -> Performance.write_analysis_data p sample
-      | Behav b -> Behavior.write_analysis_data b sample t.logs
-      | Bench b -> Benchmark.write_analysis_data b sample
-      | Cmds -> ())
+  | Cmds -> Command.write_cmd t.commands cmd
+  | Perf _ | Behav _ | Bench _ -> Command.write t.commands ~id ~cmd
+
+let write_result t (result : Runner.result) =
+  write_command t ~id:result.sample.id ~cmd:result.cmd;
+  match t.backend with
+  | Perf p -> Performance.write_analysis_data p result
+  | Behav b -> Behavior.write_analysis_data b result t.logs
+  | Bench b -> Benchmark.write_analysis_data b result
+  | Cmds -> ()
 
 let persist_logs ~log t = persist_logs ~log t.logs
 

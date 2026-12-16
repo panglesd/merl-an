@@ -1,12 +1,6 @@
 open! Import
 
-type sample = { id : int; query : Merlin.Query.t }
-
-type t = {
-  samples : sample list;
-  file : File.t;
-  query_type : Merlin.Query_type.t;
-}
+type sample = { id : int; file : File.t; query : Merlin.Query.t }
 
 let file_traversal visit =
   object
@@ -42,7 +36,7 @@ let file_traversal visit =
       super#pattern p false
   end
 
-let generate ~per_file_samples ~id_counter file query_type =
+let generate_located ~per_file_samples ~id_counter file query_type =
   match File.parse_impl file with
   | exception _ -> None
   | ast ->
@@ -64,61 +58,12 @@ let generate ~per_file_samples ~id_counter file query_type =
         traverser#structure ast is_in_value_binding
       in
       let samples =
-        let make_sample ~id query = { id; query } in
+        let make_sample ~id query = { id; file; query } in
         Reservoir.get_samples ~make_sample ~id_counter reservoir
       in
-      Some ({ samples; file; query_type }, id_counter + per_file_samples)
+      Some (samples, id_counter + per_file_samples)
 
-let analyze ~run_queries ~init_cache ~merlin ~repeats ~stream ~filter_outliers
-    ~verbose { samples; file; query_type } =
-  let open Result.Syntax in
-  if List.is_empty samples then
-    Error
-      (Logs.Log
-         (Format.sprintf "File %s: there are no samples for query [%s]."
-            (Yojson.Safe.to_string @@ File.yojson_of_t file)
-            (Merlin.Query_type.to_string query_type)))
-  else
-    let* () =
-      if init_cache then Merlin.init_cache ~verbose file merlin else Ok ()
-    in
-    let rec loop samples =
-      match samples with
-      | [] -> Ok ()
-      | { id; query } :: rest ->
-          let cmd = Merlin.Cmd.make ~file ~query merlin in
-          let fltr_outliers responses =
-            let open Merlin.Response in
-            (* If init_cache is false, then we don't want to filter the first response as it
-               will be ran on cold cache. We don't count it as an outlier. *)
-            let dropped_init =
-              if init_cache then responses else List.tl responses
-            in
-            let sorted =
-              List.sort (fun x y -> get_timing x - get_timing y) dropped_init
-            in
-            let filter responses =
-              match responses with
-              | [] -> []
-              | x :: [] -> [ x ]
-              | x :: y :: tl as lst ->
-                  if get_timing x > 5 * get_timing y then y :: tl else lst
-            in
-
-            if init_cache then filter sorted
-              (* We bring back dropped init response *)
-            else List.hd responses :: filter sorted
-          in
-          let* responses =
-            if run_queries then
-              let+ responses = Merlin.Cmd.run ~verbose ~repeats cmd in
-              if filter_outliers then fltr_outliers responses else responses
-            else (
-              if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
-              Ok [])
-          in
-          let loc = Merlin.Query.loc query in
-          stream { Data.id; responses; cmd; file; loc; query_type };
-          loop rest
-    in
-    loop samples
+let generate ~per_file_samples ~id_counter file query_type =
+  match Merlin.Query.whole_file query_type with
+  | Some query -> Some ([ { id = id_counter; file; query } ], id_counter + 1)
+  | None -> generate_located ~per_file_samples ~id_counter file query_type

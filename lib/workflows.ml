@@ -52,30 +52,7 @@ let files_to_sample_from total_samples all_files per_file_samples =
       let make_sample ~id:_ file = file in
       Reservoir.get_samples ~make_sample ~id_counter:1 reservoir
 
-let global_sample query file merlin run_queries verbose repeats data write
-    id_counter =
-  let cmd = Merlin.Cmd.make ~file ~query merlin in
-  let responses =
-    if run_queries then Merlin.Cmd.run ~verbose ~repeats cmd
-    else (
-      if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
-      Ok [])
-  in
-  match responses with
-  | Error log -> Data.persist_logs ~log data
-  | Ok responses ->
-      write
-        {
-          Data.id = id_counter;
-          responses;
-          cmd;
-          file;
-          loc = Merlin.Query.loc query;
-          query_type = Merlin.Query.query_type query;
-        }
-
-let located_sample per_file_samples id_counter file query_type data run_queries
-    init_cache merlin repeats write filter_outliers verbose =
+let process_samples ~per_file_samples ~id_counter ~run ~data file query_type =
   match Samples.generate ~per_file_samples ~id_counter file query_type with
   | None ->
       let log =
@@ -85,15 +62,18 @@ let located_sample per_file_samples id_counter file query_type data run_queries
       in
       Data.persist_logs ~log data;
       id_counter
-  | Some (samples, new_id_counter) -> (
-      match
-        Samples.analyze ~run_queries ~init_cache ~merlin ~repeats ~stream:write
-          ~filter_outliers ~verbose samples
-      with
-      | Ok () -> new_id_counter
-      | Error log ->
-          Data.persist_logs ~log data;
-          new_id_counter)
+  | Some ([], new_id_counter) ->
+      let log =
+        Logs.Log
+          (Format.sprintf "File %s: there are no samples for query [%s]."
+             (Yojson.Safe.to_string @@ File.yojson_of_t file)
+             (Merlin.Query_type.to_string query_type))
+      in
+      Data.persist_logs ~log data;
+      new_id_counter
+  | Some (samples, new_id_counter) ->
+      run samples |> Result.iter_error (fun log -> Data.persist_logs ~log data);
+      new_id_counter
 
 let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
     ~per_file_samples ~total_samples ~query_types ~filter_outliers ~extensions
@@ -118,18 +98,19 @@ let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   Data.with_data ~backend ~force_yes ~merlin ~data_dir ~proj_paths
   @@ fun data ->
   let* () = check_merlin_setup files verbose merlin force_yes data in
-  let init_cache = Data.init_cache data in
-  let run_queries = Data.run_queries data in
-  let write = Progress.wrap_write progress (Data.write data) in
-  let stream_query_data id_counter (file, query_type) =
-    match Merlin.Query.whole_file query_type with
-    | Some query ->
-        global_sample query file merlin run_queries verbose repeats data write
-          id_counter;
-        id_counter + 1
-    | None ->
-        located_sample per_file_samples id_counter file query_type data
-          run_queries init_cache merlin repeats write filter_outliers verbose
+  let run samples =
+    if Data.run_queries data then
+      let on_result = Progress.wrap_write progress (Data.write_result data) in
+      Runner.run ~merlin ~init_cache:(Data.init_cache data) ~repeats
+        ~filter_outliers ~verbose ~on_result samples
+    else
+      let dump { Samples.id; file; query } =
+        let cmd = Merlin.Cmd.make ~file ~query merlin in
+        if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
+        Data.write_command data ~id ~cmd;
+        Progress.query_completed progress
+      in
+      Ok (List.iter dump samples)
   in
   let _last_sample_id =
     (* The traversal is done in files -> query_types order. *)
@@ -139,7 +120,8 @@ let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
         let new_id_counter =
           List.fold_left
             (fun id_counter query_type ->
-              stream_query_data id_counter (file, query_type))
+              process_samples ~per_file_samples ~id_counter ~run ~data file
+                query_type)
             id_counter query_types
         in
         Progress.finish_file progress;
