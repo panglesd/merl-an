@@ -11,12 +11,13 @@ val with_channels :
   Mode.t ->
   data_dir:Fpath.t ->
   merlin:Merlin.t ->
+  cache_workflow:Merlin.Cache_workflow.t ->
   proj_paths:Fpath.t list ->
   (t -> 'a) ->
   'a
-(** [with_channels mode ~data_dir ~merlin ~proj_paths f] returns the result of
-    running [f] with initialized streaming channels, which are guaranteed to be
-    closed after [f] finishes. [data_dir] must exist. *)
+(** [with_channels mode ~data_dir ~merlin ~cache_workflow ~proj_paths f] returns
+    the result of running [f] with initialized streaming channels, which are
+    guaranteed to be closed after [f] finishes. [data_dir] must exist. *)
 
 val write_command : t -> id:int -> cmd:Merlin.Cmd.t -> unit
 (** Write a command to the streaming channels. *)

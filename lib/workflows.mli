@@ -1,17 +1,3 @@
 open! Import
 
-val analyze :
-  mode:Mode.t ->
-  repeats:int ->
-  cache_workflow:Merlin.Cache_workflow.t ->
-  merlin_path:string ->
-  proj_dirs:string list ->
-  data_dir:string option ->
-  per_file_samples:int ->
-  total_samples:int option ->
-  query_types:Merlin.Query_type.t list ->
-  filter_outliers:bool ->
-  extensions:string list ->
-  force_yes:bool ->
-  verbose:bool ->
-  (unit, Rresult.R.msg) Result.t
+val analyze : Run_config.t -> (unit, Rresult.R.msg) Result.t

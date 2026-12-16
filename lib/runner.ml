@@ -28,9 +28,11 @@ let remove_outliers ~init_cache responses =
 let is_global { Samples.query; _ } =
   Merlin.Query_type.is_global (Merlin.Query.query_type query)
 
-let run_sample ~merlin ~init_cache ~repeats ~filter_outliers ~verbose sample =
+let run_sample ~merlin ~cache_workflow ~init_cache ~measurement ~verbose sample
+    =
+  let { Mode.repeats; filter_outliers } = measurement in
   let { Samples.file; query; _ } = sample in
-  let cmd = Merlin.Cmd.make ~file ~query merlin in
+  let cmd = Merlin.Cmd.make ~cache_workflow ~file ~query merlin in
   let+ responses = Merlin.Cmd.run ~verbose ~repeats cmd in
   let responses =
     if filter_outliers && not (is_global sample) then
@@ -39,19 +41,22 @@ let run_sample ~merlin ~init_cache ~repeats ~filter_outliers ~verbose sample =
   in
   { sample; cmd; responses }
 
-let warm_up ~merlin ~verbose = function
+let warm_up ~merlin ~cache_workflow ~verbose = function
   | sample :: _ when not (is_global sample) ->
-      Merlin.init_cache ~verbose sample.file merlin
+      Merlin.init_cache ~verbose ~cache_workflow sample.file merlin
   | _ -> Ok ()
 
-let run ~merlin ~init_cache ~repeats ~filter_outliers ~verbose ~on_result
+let run ~merlin ~cache_workflow ~init_cache ~measurement ~verbose ~on_result
     samples =
-  let* () = if init_cache then warm_up ~merlin ~verbose samples else Ok () in
+  let* () =
+    if init_cache then warm_up ~merlin ~cache_workflow ~verbose samples
+    else Ok ()
+  in
   let rec loop = function
     | [] -> Ok ()
     | sample :: rest ->
         let* result =
-          run_sample ~merlin ~init_cache ~repeats ~filter_outliers ~verbose
+          run_sample ~merlin ~cache_workflow ~init_cache ~measurement ~verbose
             sample
         in
         on_result result;

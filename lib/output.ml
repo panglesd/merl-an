@@ -135,7 +135,7 @@ module Performance = struct
         let t = { performances; query_responses } in
         Fun.protect
           ~finally:(fun () ->
-            write_single Merlin.pp data_dir merlin_file merlin;
+            write_single Schema.Merlin_info.pp data_dir merlin_file merlin;
             write_metadata ~data_dir ~proj_paths ~merlin)
           (fun () -> f t))
 end
@@ -243,7 +243,7 @@ module Benchmark = struct
         Fun.protect
           ~finally:(fun () ->
             write_single Schema.Benchmark_summary.pp data_dir bench_file t.bench;
-            write_single Merlin.pp data_dir merlin_file merlin)
+            write_single Schema.Merlin_info.pp data_dir merlin_file merlin)
           (fun () -> f t))
 end
 
@@ -272,12 +272,14 @@ let write_result t (result : Runner.result) =
 let persist_logs ~log t = persist_logs ~log t.logs
 
 let files : Mode.t -> _ = function
-  | Performance -> Performance.all_files
+  | Performance _ -> Performance.all_files
   | Behavior _ -> Behavior.all_files
-  | Benchmark -> Benchmark.all_files
+  | Benchmark _ -> Benchmark.all_files
   | Commands -> [ cmd_file; logs_file ]
 
-let with_channels (mode : Mode.t) ~data_dir ~merlin ~proj_paths f =
+let with_channels (mode : Mode.t) ~data_dir ~merlin ~cache_workflow ~proj_paths
+    f =
+  let merlin = Schema.Merlin_info.make ~cache_workflow merlin in
   with_open_channels (fun open_channel ->
       let commands =
         match mode with
@@ -287,11 +289,11 @@ let with_channels (mode : Mode.t) ~data_dir ~merlin ~proj_paths f =
       let logs = open_channel data_dir logs_file in
       let run backend = f { commands; logs; backend } in
       match mode with
-      | Performance ->
+      | Performance _ ->
           Performance.with_channels ~data_dir ~merlin ~proj_paths (fun p ->
               run (Perf p))
       | Behavior config ->
           Behavior.with_channels config ~data_dir (fun b -> run (Behav b))
-      | Benchmark ->
+      | Benchmark _ ->
           Benchmark.with_channels ~data_dir ~merlin (fun b -> run (Bench b))
       | Commands -> run Cmds)

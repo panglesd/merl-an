@@ -84,12 +84,28 @@ module Benchmark_summary = struct
       (Yojson.Safe.to_string (yojson_of_t1 (convert data)))
 end
 
+module Merlin_info = struct
+  type t = {
+    path : string;
+    cache_workflow : Merlin.Cache_workflow.t;
+    version : Yojson.Safe.t;
+    comment : string option;
+  }
+  [@@deriving yojson_of]
+
+  let make ~cache_workflow ({ path; version; comment } : Merlin.t) =
+    { path = Fpath.to_string path; cache_workflow; version; comment }
+
+  let pp ppf data =
+    Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t data))
+end
+
 module Metadata = struct
   type t = {
     date : string option;
     proj : string list;
     total_time : float; (* query_time : float; *)
-    merlin : Merlin.t;
+    merlin : Merlin_info.t;
   }
   [@@deriving yojson_of]
 

@@ -13,23 +13,24 @@ module Cache_workflow : sig
   val to_string : t -> string
   val description : t -> string
 
+  val uses_server : t -> bool
+  (** Whether the server frontend is used, as opposed to the single one. *)
+
   val all : t list
   (** Contains all supported cache workflows. *)
 end
 
-type t
-(** Configuration details and metadata about the [ocamlmerlin] to be used *)
-
-val pp : Format.formatter -> t -> unit
-val yojson_of_t : t -> Yojson.Safe.t
+type t = private {
+  path : Fpath.t;
+  version : Yojson.Safe.t;
+  comment : string option;
+}
+(** Metadata about the [ocamlmerlin] to be used *)
 
 val make : ?comment:string -> Fpath.t -> Cache_workflow.t -> t
 (** Create a [t] value by providing the path of where your [ocamlmerlin]
-    executable lives and the frontend you want to be used and the id you want to
-    attach to it. *)
-
-val is_server : t -> bool
-(** Returns [true] if the frontend is [Server] and [false] if it's [Single] *)
+    executable lives, the cache workflow whose frontend is asked for the
+    version, and the id you want to attach to it. *)
 
 module Query_type : sig
   (** The [ocamlmerlin] queries that this tool can create analysis data for *)
@@ -133,9 +134,15 @@ module Cmd : sig
   val yojson_of_t : t -> Yojson.Safe.t
   val to_string : t -> string
 
-  val make : file:File.t -> query:Query.t -> merlin -> t
-  (** [make ~file ~query merlin] creates the concrete [ocamlmerlin] command that
-      runs [query] on the source code [file], using [merlin]. *)
+  val make :
+    cache_workflow:Cache_workflow.t ->
+    file:File.t ->
+    query:Query.t ->
+    merlin ->
+    t
+  (** [make ~cache_workflow ~file ~query merlin] creates the concrete
+      [ocamlmerlin] command that runs [query] on the source code [file], using
+      [merlin]. *)
 
   val run :
     ?verbose:bool -> repeats:int -> t -> (Response.t list, Logs.t) Result.t
@@ -146,11 +153,16 @@ module Cmd : sig
 end
 with type merlin := t
 
-val init_cache : ?verbose:bool -> File.t -> t -> (unit, Logs.t) Result.t
-(** [init_cache file merlin] inits the [merlin] cache on [file]. This should be
-    called if one of the frontends is [Server]. It inits the cache by running a
-    global command on the file. If [verbose] is true, the command is printed on
-    stdout before it is run. *)
+val init_cache :
+  ?verbose:bool ->
+  cache_workflow:Cache_workflow.t ->
+  File.t ->
+  t ->
+  (unit, Logs.t) Result.t
+(** [init_cache ~cache_workflow file merlin] inits the [merlin] cache on [file].
+    This should be called if one of the frontends is [Server]. It inits the
+    cache by running a global command on the file. If [verbose] is true, the
+    command is printed on stdout before it is run. *)
 
 val stop_server : t -> unit
 (** Stops the [ocamlmerlin] server. This should be called at the end of the

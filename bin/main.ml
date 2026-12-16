@@ -11,16 +11,26 @@ let man =
        dumped into json-line files.";
   ]
 
-let analyze ~mode (`Verbose verbose) (`Filter_outliers filter_outliers)
-    (`Cache cache_workflow) (`Repeats repeats) (`Merlin merlin_path)
-    (`Proj_dirs proj_dirs) (`Dir_name data_dir) (`File_samples per_file_samples)
-    (`Total_samples total_samples) (`Query_types query_types)
-    (`Extensions extensions) (`Force_yes force_yes) =
+let analyze mode (`Verbose verbose) (`Cache cache_workflow)
+    (`Merlin merlin_path) (`Proj_dirs proj_dirs) (`Dir_name data_dir)
+    (`File_samples per_file_samples) (`Total_samples total_samples)
+    (`Query_types query_types) (`Extensions extensions) (`Force_yes force_yes) =
   Printexc.record_backtrace true;
   match
-    Merl_an.Workflows.analyze ~mode ~repeats ~cache_workflow ~merlin_path
-      ~proj_dirs ~data_dir ~per_file_samples ~total_samples ~query_types
-      ~filter_outliers ~extensions ~force_yes ~verbose
+    Merl_an.Workflows.analyze
+      {
+        mode;
+        merlin_path;
+        cache_workflow;
+        proj_dirs;
+        extensions;
+        data_dir;
+        query_types;
+        per_file_samples;
+        total_samples;
+        force_yes;
+        verbose;
+      }
   with
   | Ok () -> ()
   | Error (`Msg err) ->
@@ -31,14 +41,21 @@ let analyze ~mode (`Verbose verbose) (`Filter_outliers filter_outliers)
       Printf.eprintf "%s\n" @@ Printexc.get_backtrace @@ ();
       exit 100
 
-let performance_term =
-  let mode = Merl_an.Mode.Performance in
+let analyze_term ~mode ~cache_workflow =
   Term.(
-    const (analyze ~mode)
-    $ Args.verbose $ Args.filter_outliers $ Args.cache_workflow
-    $ Args.repeats_per_sample $ Args.merlin $ Args.proj_dirs $ Args.dir_name
-    $ Args.per_file_samples $ Args.total_samples $ Args.query_types
-    $ Args.extensions $ Args.force_yes)
+    const analyze $ mode $ Args.verbose $ cache_workflow $ Args.merlin
+    $ Args.proj_dirs $ Args.dir_name $ Args.per_file_samples
+    $ Args.total_samples $ Args.query_types $ Args.extensions $ Args.force_yes)
+
+let measurement =
+  let f (`Repeats repeats) (`Filter_outliers filter_outliers) =
+    { Merl_an.Mode.repeats; filter_outliers }
+  in
+  Term.(const f $ Args.repeats_per_sample $ Args.filter_outliers)
+
+let performance_term =
+  let mode = Term.map (fun m -> Merl_an.Mode.Performance m) measurement in
+  analyze_term ~mode ~cache_workflow:Args.cache_workflow
 
 let performance =
   let info =
@@ -51,27 +68,14 @@ let performance =
   Cmd.v info performance_term
 
 let behavior =
-  let f (`No_full no_full) (`No_distilled_data no_distilled_data)
-      (`Verbose verbose) (`Cache cache) =
-    let config =
-      {
-        Merl_an.Mode.full = not no_full;
-        distilled_data = not no_distilled_data;
-      }
+  let mode =
+    let f (`No_full no_full) (`No_distilled_data no_distilled_data) =
+      Merl_an.Mode.Behavior
+        { full = not no_full; distilled_data = not no_distilled_data }
     in
-    let mode = Merl_an.Mode.Behavior config in
-    analyze ~mode (`Verbose verbose) (`Filter_outliers false) (`Cache cache)
-      (`Repeats 1)
+    Term.(const f $ Args.no_full $ Args.no_distilled_data)
   in
-  let pre_term =
-    Term.(const f $ Args.no_full $ Args.no_distilled_data $ Args.verbose)
-  in
-  let behavior_term =
-    Term.(
-      pre_term $ Args.cache_workflow $ Args.merlin $ Args.proj_dirs
-      $ Args.dir_name $ Args.per_file_samples $ Args.total_samples
-      $ Args.query_types $ Args.extensions $ Args.force_yes)
-  in
+  let behavior_term = analyze_term ~mode ~cache_workflow:Args.cache_workflow in
   let info =
     let doc =
       "Create a new pure data set to analyze ocamlmerlin on a given project. \
@@ -86,16 +90,11 @@ let behavior =
   Cmd.v info behavior_term
 
 let benchmark =
-  let mode = Merl_an.Mode.Benchmark in
-  let regression_term =
-    Term.(
-      const (analyze ~mode)
-      $ Args.verbose $ Args.filter_outliers
-      $ const (`Cache Merl_an.Merlin.Cache_workflow.Full_cache)
-      $ Args.repeats_per_sample $ Args.merlin $ Args.proj_dirs $ Args.dir_name
-      $ Args.per_file_samples $ Args.total_samples $ Args.query_types
-      $ Args.extensions $ Args.force_yes)
+  let mode = Term.map (fun m -> Merl_an.Mode.Benchmark m) measurement in
+  let cache_workflow =
+    Term.const (`Cache Merl_an.Merlin.Cache_workflow.Full_cache)
   in
+  let regression_term = analyze_term ~mode ~cache_workflow in
   let info =
     let doc = "TODO" in
     Cmd.info "benchmark" ~doc ~man
@@ -103,17 +102,8 @@ let benchmark =
   Cmd.v info regression_term
 
 let commands =
-  let mode = Merl_an.Mode.Commands in
-  let commands_term =
-    Term.(
-      const (analyze ~mode)
-      $ Args.verbose
-      $ const (`Filter_outliers false)
-      $ Args.cache_workflow
-      $ const (`Repeats 1)
-      $ Args.merlin $ Args.proj_dirs $ Args.dir_name $ Args.per_file_samples
-      $ Args.total_samples $ Args.query_types $ Args.extensions $ Args.force_yes)
-  in
+  let mode = Term.const Merl_an.Mode.Commands in
+  let commands_term = analyze_term ~mode ~cache_workflow:Args.cache_workflow in
   let info =
     let doc =
       "Generate commands and dump them to commands.json without running them."

@@ -9,16 +9,16 @@ type result = {
 
 val run :
   merlin:Merlin.t ->
+  cache_workflow:Merlin.Cache_workflow.t ->
   init_cache:bool ->
-  repeats:int ->
-  filter_outliers:bool ->
+  measurement:Mode.measurement ->
   verbose:bool ->
   on_result:(result -> unit) ->
   Samples.sample list ->
   (unit, Logs.t) Result.t
-(** Runs the query of each sample in order, [repeats] times each, and calls
-    [on_result] on each result as soon as it is available. Stops at the first
-    query that fails.
+(** Runs the query of each sample in order, as many times as [measurement] says,
+    and calls [on_result] on each result as soon as it is available. Stops at
+    the first query that fails.
 
     The samples are expected to share the same file and query type: if
     [init_cache] is true, the cache is warmed up only once, on the file of the

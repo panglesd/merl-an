@@ -39,26 +39,9 @@ module Cache_workflow = struct
     | Cmis_cached -> true
 end
 
-module Path = struct
-  type t = Fpath.t
+type t = { path : Fpath.t; version : Yojson.Safe.t; comment : string option }
 
-  let yojson_of_t path = `String (Fpath.to_string path)
-end
-
-type t = {
-  path : Path.t;
-  cache_workflow : Cache_workflow.t;
-  version : Yojson.Safe.t;
-  comment : string option;
-}
-[@@deriving yojson_of]
-
-let pp ppf merlin =
-  Format.fprintf ppf "%s%!" (Yojson.Safe.to_string (yojson_of_t merlin))
-
-let is_server merlin = Cache_workflow.uses_server merlin.cache_workflow
-
-let basic_cmd ppf { path; cache_workflow; _ } =
+let basic_cmd cache_workflow ppf { path; _ } =
   Format.fprintf ppf "%s" (Cache_workflow.print path cache_workflow)
 
 let untimed_query_generic ~f cmd =
@@ -94,7 +77,7 @@ let make ?comment path cache_workflow =
     Printf.sprintf "%s -version" (Cache_workflow.print path cache_workflow)
   in
   let version = `String (untimed_query_str cmd) in
-  { path; cache_workflow; version; comment }
+  { path; version; comment }
 
 module Query_type = struct
   type t =
@@ -320,12 +303,13 @@ module Cmd = struct
   let yojson_of_t cmd = `String cmd
   let to_string cmd = cmd
 
-  let make ~file ~(query : Query.t) merlin =
+  let make ~cache_workflow ~file ~(query : Query.t) merlin =
     let typing_cache =
-      if Cache_workflow.disable_typing_cache merlin.cache_workflow then
+      if Cache_workflow.disable_typing_cache cache_workflow then
         "-use-typer-cache=no"
       else ""
     in
+    let basic_cmd = basic_cmd cache_workflow in
     let name = Query_type.to_string (Query.query_type query) in
     let start = Location.print_edge Left in
     let end_ = Location.print_edge Right in
@@ -359,7 +343,7 @@ module Cmd = struct
           Format.asprintf "%a %s %s -filename %a < %a" basic_cmd merlin name
             typing_cache File.pp file File.pp file
     in
-    match merlin.cache_workflow with
+    match cache_workflow with
     (* | Cache.File_hash_diff -> *)
     (* TODO: clean up afterwards! *)
     (* Format.asprintf "echo '' >> %a && %s" File.pp file query_cmd *)
@@ -370,9 +354,9 @@ module Cmd = struct
     (* query_cmd FIXME!!! *)
     | Full_cache | No_cache | Cmis_cached -> query_cmd
 
-  let some_global_cmd file merlin =
-    Format.asprintf "%a errors -filename %a < %a" basic_cmd merlin File.pp file
-      File.pp file
+  let some_global_cmd ~cache_workflow file merlin =
+    Format.asprintf "%a errors -filename %a < %a" (basic_cmd cache_workflow)
+      merlin File.pp file File.pp file
 
   let run_once cmd =
     (* FIXME: it would be better to catch the exception here. *)
@@ -392,8 +376,8 @@ module Cmd = struct
     with exc -> Error (Logs.Error (Printexc.to_string exc))
 end
 
-let init_cache ?(verbose = false) file merlin =
-  let cmd = Cmd.some_global_cmd file merlin in
+let init_cache ?(verbose = false) ~cache_workflow file merlin =
+  let cmd = Cmd.some_global_cmd ~cache_workflow file merlin in
   if verbose then Format.printf "cache warmup: %s\n%!" cmd;
   try
     let _ = Cmd.run_once cmd in

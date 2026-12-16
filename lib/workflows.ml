@@ -94,11 +94,23 @@ let process_samples ~per_file_samples ~id_counter ~run ~output file query_type =
       |> Result.iter_error (fun log -> Output.persist_logs ~log output);
       new_id_counter
 
-let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
-    ~per_file_samples ~total_samples ~query_types ~filter_outliers ~extensions
-    ~force_yes ~verbose =
+let analyze
+    {
+      Run_config.mode;
+      merlin_path;
+      cache_workflow;
+      proj_dirs;
+      extensions;
+      data_dir;
+      query_types;
+      per_file_samples;
+      total_samples;
+      force_yes;
+      verbose;
+    } =
   let merlin_path = Fpath.v merlin_path in
   let merlin = Merlin.make merlin_path cache_workflow in
+  let uses_server = Merlin.Cache_workflow.uses_server cache_workflow in
   let proj_path dir =
     let path = Fpath.v dir in
     if Mode.absolute_paths mode then
@@ -112,22 +124,23 @@ let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   let total_files = List.length files in
   let progress = Progress.create ~total_files () in
   Fun.protect ~finally:(fun () ->
-      if Merlin.is_server merlin then Merlin.stop_server merlin else ())
+      if uses_server then Merlin.stop_server merlin else ())
   @@ fun () ->
   let* () = prepare_data_dir ~force_yes data_dir (Output.files mode) in
-  Output.with_channels mode ~data_dir ~merlin ~proj_paths @@ fun output ->
+  Output.with_channels mode ~data_dir ~merlin ~cache_workflow ~proj_paths
+  @@ fun output ->
   let* () = check_merlin_setup files verbose merlin force_yes output in
   let run samples =
     if Mode.run_queries mode then
-      let init_cache = Mode.warm_up_cache mode && Merlin.is_server merlin in
+      let init_cache = Mode.warm_up_cache mode && uses_server in
       let on_result =
         Progress.wrap_write progress (Output.write_result output)
       in
-      Runner.run ~merlin ~init_cache ~repeats ~filter_outliers ~verbose
-        ~on_result samples
+      Runner.run ~merlin ~cache_workflow ~init_cache
+        ~measurement:(Mode.measurement mode) ~verbose ~on_result samples
     else
       let dump { Samples.id; file; query } =
-        let cmd = Merlin.Cmd.make ~file ~query merlin in
+        let cmd = Merlin.Cmd.make ~cache_workflow ~file ~query merlin in
         if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
         Output.write_command output ~id ~cmd;
         Progress.query_completed progress
