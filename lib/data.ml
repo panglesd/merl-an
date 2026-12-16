@@ -1,13 +1,5 @@
 open! Import
 
-type behavior_config = { full : bool; distilled_data : bool }
-
-type backend =
-  | Performance
-  | Behavior of behavior_config
-  | Benchmark
-  | Commands
-
 let performances_file = Fpath.v "performances.json"
 let query_responses_file = Fpath.v "query_responses.json"
 let commands_file = Fpath.v "commands.json"
@@ -346,7 +338,7 @@ module Behavior = struct
               write_json_line oc Distilled_data.pp new_entry
         | _ -> (*FIXME*) ())
 
-  let with_channels config ~data_dir f =
+  let with_channels (config : Mode.behavior_config) ~data_dir f =
     with_open_channels (fun open_channel ->
         let full_responses =
           if config.full then Some (open_channel data_dir full_responses_file)
@@ -463,15 +455,6 @@ type b =
 (* TODO: should probably also contain `repeats` and all the other means of configuration  *)
 type t = { commands : out_channel; logs : out_channel; backend : b }
 
-let init_cache t =
-  match t.backend with
-  | Perf p -> Merlin.is_server p.merlin
-  | Behav _ | Cmds -> false
-  | Bench b -> Merlin.is_server b.merlin
-
-let run_queries t =
-  match t.backend with Perf _ | Behav _ | Bench _ -> true | Cmds -> false
-
 let write_command t ~id ~cmd =
   match t.backend with
   | Cmds -> Command.write_cmd t.commands cmd
@@ -487,22 +470,22 @@ let write_result t (result : Runner.result) =
 
 let persist_logs ~log t = persist_logs ~log t.logs
 
-let all_files = function
+let all_files : Mode.t -> _ = function
   | Performance -> Performance.all_files
   | Behavior _ -> Behavior.all_files
   | Benchmark -> Benchmark.all_files
   | Commands -> [ cmd_file; logs_file ]
 
-let with_channels backend ~data_dir ~merlin ~proj_paths f =
+let with_channels (mode : Mode.t) ~data_dir ~merlin ~proj_paths f =
   with_open_channels (fun open_channel ->
       let commands =
-        match backend with
+        match mode with
         | Commands -> open_channel data_dir cmd_file
         | _ -> open_channel data_dir commands_file
       in
       let logs = open_channel data_dir logs_file in
       let run backend = f { commands; logs; backend } in
-      match backend with
+      match mode with
       | Performance ->
           Performance.with_channels ~data_dir ~merlin ~proj_paths (fun p ->
               run (Perf p))
@@ -513,12 +496,12 @@ let with_channels backend ~data_dir ~merlin ~proj_paths f =
       | Commands -> run Cmds)
 
 (* TODO: this shouldn't be only exactly data_dir, but all configuration data. and the data should be stored in Data.t as well*)
-let with_data ~backend ~force_yes ~merlin ~data_dir ~proj_paths f =
+let with_data ~mode ~force_yes ~merlin ~data_dir ~proj_paths f =
   let open Result.Syntax in
   let* () = create_dir_recursively ~force_yes data_dir in
-  let data_files = all_files backend in
+  let data_files = all_files mode in
   create_files data_dir data_files;
   if some_file_isnt_writable data_dir data_files then (
     Format.eprintf "It's not possible to write to the data files\n%!";
     exit 20)
-  else with_channels backend ~data_dir ~merlin ~proj_paths f
+  else with_channels mode ~data_dir ~merlin ~proj_paths f

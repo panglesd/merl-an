@@ -11,14 +11,14 @@ let man =
        dumped into json-line files.";
   ]
 
-let analyze ~backend (`Verbose verbose) (`Filter_outliers filter_outliers)
+let analyze ~mode (`Verbose verbose) (`Filter_outliers filter_outliers)
     (`Cache cache_workflow) (`Repeats repeats) (`Merlin merlin_path)
     (`Proj_dirs proj_dirs) (`Dir_name data_dir) (`File_samples per_file_samples)
     (`Total_samples total_samples) (`Query_types query_types)
     (`Extensions extensions) (`Force_yes force_yes) =
   Printexc.record_backtrace true;
   match
-    Merl_an.Workflows.analyze ~backend ~repeats ~cache_workflow ~merlin_path
+    Merl_an.Workflows.analyze ~mode ~repeats ~cache_workflow ~merlin_path
       ~proj_dirs ~data_dir ~per_file_samples ~total_samples ~query_types
       ~filter_outliers ~extensions ~force_yes ~verbose
   with
@@ -32,9 +32,9 @@ let analyze ~backend (`Verbose verbose) (`Filter_outliers filter_outliers)
       exit 100
 
 let performance_term =
-  let backend = Merl_an.Data.Performance in
+  let mode = Merl_an.Mode.Performance in
   Term.(
-    const (analyze ~backend)
+    const (analyze ~mode)
     $ Args.verbose $ Args.filter_outliers $ Args.cache_workflow
     $ Args.repeats_per_sample $ Args.merlin $ Args.proj_dirs $ Args.dir_name
     $ Args.per_file_samples $ Args.total_samples $ Args.query_types
@@ -55,12 +55,12 @@ let behavior =
       (`Verbose verbose) (`Cache cache) =
     let config =
       {
-        Merl_an.Data.full = not no_full;
+        Merl_an.Mode.full = not no_full;
         distilled_data = not no_distilled_data;
       }
     in
-    let backend = Merl_an.Data.Behavior config in
-    analyze ~backend (`Verbose verbose) (`Filter_outliers false) (`Cache cache)
+    let mode = Merl_an.Mode.Behavior config in
+    analyze ~mode (`Verbose verbose) (`Filter_outliers false) (`Cache cache)
       (`Repeats 1)
   in
   let pre_term =
@@ -86,10 +86,10 @@ let behavior =
   Cmd.v info behavior_term
 
 let benchmark =
-  let backend = Merl_an.Data.Benchmark in
+  let mode = Merl_an.Mode.Benchmark in
   let regression_term =
     Term.(
-      const (analyze ~backend)
+      const (analyze ~mode)
       $ Args.verbose $ Args.filter_outliers
       $ const (`Cache Merl_an.Merlin.Cache_workflow.Full_cache)
       $ Args.repeats_per_sample $ Args.merlin $ Args.proj_dirs $ Args.dir_name
@@ -103,10 +103,10 @@ let benchmark =
   Cmd.v info regression_term
 
 let commands =
-  let backend = Merl_an.Data.Commands in
+  let mode = Merl_an.Mode.Commands in
   let commands_term =
     Term.(
-      const (analyze ~backend)
+      const (analyze ~mode)
       $ Args.verbose
       $ const (`Filter_outliers false)
       $ Args.cache_workflow

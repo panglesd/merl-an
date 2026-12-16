@@ -75,16 +75,16 @@ let process_samples ~per_file_samples ~id_counter ~run ~data file query_type =
       run samples |> Result.iter_error (fun log -> Data.persist_logs ~log data);
       new_id_counter
 
-let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
+let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
     ~per_file_samples ~total_samples ~query_types ~filter_outliers ~extensions
     ~force_yes ~verbose =
   let merlin_path = Fpath.v merlin_path in
   let merlin = Merlin.make merlin_path cache_workflow in
   let proj_path dir =
     let path = Fpath.v dir in
-    match backend with
-    | Data.Commands -> Fpath.(normalize (v (Sys.getcwd ()) // path))
-    | Performance | Behavior _ | Benchmark -> path
+    if Mode.absolute_paths mode then
+      Fpath.(normalize (v (Sys.getcwd ()) // path))
+    else path
   in
   let* data_dir = data_dir_of_config proj_dirs proj_path data_dir in
   let proj_paths = List.map proj_path proj_dirs in
@@ -95,14 +95,14 @@ let analyze ~backend ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   Fun.protect ~finally:(fun () ->
       if Merlin.is_server merlin then Merlin.stop_server merlin else ())
   @@ fun () ->
-  Data.with_data ~backend ~force_yes ~merlin ~data_dir ~proj_paths
-  @@ fun data ->
+  Data.with_data ~mode ~force_yes ~merlin ~data_dir ~proj_paths @@ fun data ->
   let* () = check_merlin_setup files verbose merlin force_yes data in
   let run samples =
-    if Data.run_queries data then
+    if Mode.run_queries mode then
+      let init_cache = Mode.warm_up_cache mode && Merlin.is_server merlin in
       let on_result = Progress.wrap_write progress (Data.write_result data) in
-      Runner.run ~merlin ~init_cache:(Data.init_cache data) ~repeats
-        ~filter_outliers ~verbose ~on_result samples
+      Runner.run ~merlin ~init_cache ~repeats ~filter_outliers ~verbose
+        ~on_result samples
     else
       let dump { Samples.id; file; query } =
         let cmd = Merlin.Cmd.make ~file ~query merlin in

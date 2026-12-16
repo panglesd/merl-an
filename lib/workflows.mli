@@ -1,7 +1,7 @@
 open! Import
 
 val analyze :
-  backend:Data.backend ->
+  mode:Mode.t ->
   repeats:int ->
   cache_workflow:Merlin.Cache_workflow.t ->
   merlin_path:string ->
