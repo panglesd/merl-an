@@ -1,7 +1,7 @@
 open! Import
 open Result.Syntax
 
-let check_merlin_setup files verbose merlin force_yes data =
+let check_merlin_setup files verbose merlin force_yes output =
   match files with
   | [] -> Ok ()
   | sample_file :: _ -> (
@@ -13,7 +13,7 @@ let check_merlin_setup files verbose merlin force_yes data =
               sample_file err
           in
           Format.eprintf "[WARNING] %s\n%!" warning_msg;
-          Data.persist_logs ~log:(Logs.Warning warning_msg) data;
+          Output.persist_logs ~log:(Logs.Warning warning_msg) output;
           if (not force_yes) && Unix.(isatty stdin) then
             let question =
               "Do you want to proceed with running merl-an anyway?"
@@ -52,7 +52,25 @@ let files_to_sample_from total_samples all_files per_file_samples =
       let make_sample ~id:_ file = file in
       Reservoir.get_samples ~make_sample ~id_counter:1 reservoir
 
-let process_samples ~per_file_samples ~id_counter ~run ~data file query_type =
+let prepare_data_dir ~force_yes data_dir files =
+  let question =
+    Format.asprintf
+      "Your data directory %a already exists, so the data in there will be \
+       overridden. Sure you want to proceed?"
+      Fpath.pp data_dir
+  in
+  if
+    Data_dir.exists data_dir
+    && not (Prompt.ask_yn ~question ~default:Yes ~force_yes)
+  then Error (`Msg "Operation cancelled.\n")
+  else
+    match Data_dir.prepare data_dir files with
+    | Ok () -> Ok ()
+    | Error `Not_writable ->
+        Format.eprintf "It's not possible to write to the data files\n%!";
+        exit 20
+
+let process_samples ~per_file_samples ~id_counter ~run ~output file query_type =
   match Samples.generate ~per_file_samples ~id_counter file query_type with
   | None ->
       let log =
@@ -60,7 +78,7 @@ let process_samples ~per_file_samples ~id_counter ~run ~data file query_type =
           (Format.sprintf "File %s couldn't be parsed and was ignored.\n"
              (Yojson.Safe.to_string @@ File.yojson_of_t file))
       in
-      Data.persist_logs ~log data;
+      Output.persist_logs ~log output;
       id_counter
   | Some ([], new_id_counter) ->
       let log =
@@ -69,10 +87,11 @@ let process_samples ~per_file_samples ~id_counter ~run ~data file query_type =
              (Yojson.Safe.to_string @@ File.yojson_of_t file)
              (Merlin.Query_type.to_string query_type))
       in
-      Data.persist_logs ~log data;
+      Output.persist_logs ~log output;
       new_id_counter
   | Some (samples, new_id_counter) ->
-      run samples |> Result.iter_error (fun log -> Data.persist_logs ~log data);
+      run samples
+      |> Result.iter_error (fun log -> Output.persist_logs ~log output);
       new_id_counter
 
 let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
@@ -95,19 +114,22 @@ let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
   Fun.protect ~finally:(fun () ->
       if Merlin.is_server merlin then Merlin.stop_server merlin else ())
   @@ fun () ->
-  Data.with_data ~mode ~force_yes ~merlin ~data_dir ~proj_paths @@ fun data ->
-  let* () = check_merlin_setup files verbose merlin force_yes data in
+  let* () = prepare_data_dir ~force_yes data_dir (Output.files mode) in
+  Output.with_channels mode ~data_dir ~merlin ~proj_paths @@ fun output ->
+  let* () = check_merlin_setup files verbose merlin force_yes output in
   let run samples =
     if Mode.run_queries mode then
       let init_cache = Mode.warm_up_cache mode && Merlin.is_server merlin in
-      let on_result = Progress.wrap_write progress (Data.write_result data) in
+      let on_result =
+        Progress.wrap_write progress (Output.write_result output)
+      in
       Runner.run ~merlin ~init_cache ~repeats ~filter_outliers ~verbose
         ~on_result samples
     else
       let dump { Samples.id; file; query } =
         let cmd = Merlin.Cmd.make ~file ~query merlin in
         if verbose then Format.printf "%s\n%!" (Merlin.Cmd.to_string cmd);
-        Data.write_command data ~id ~cmd;
+        Output.write_command output ~id ~cmd;
         Progress.query_completed progress
       in
       Ok (List.iter dump samples)
@@ -120,7 +142,7 @@ let analyze ~mode ~repeats ~cache_workflow ~merlin_path ~proj_dirs ~data_dir
         let new_id_counter =
           List.fold_left
             (fun id_counter query_type ->
-              process_samples ~per_file_samples ~id_counter ~run ~data file
+              process_samples ~per_file_samples ~id_counter ~run ~output file
                 query_type)
             id_counter query_types
         in
