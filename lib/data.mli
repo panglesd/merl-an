@@ -25,6 +25,15 @@ type t
 (** The streaming channels and configuration used to collect and write analysis
     data. *)
 
+module Query_response : sig
+  type t = {
+    sample_id : int;
+    cmd : Merlin.Cmd.t;
+    responses : Merlin.Response.t list;
+  }
+  [@@deriving yojson]
+end
+
 module Command : sig
   type t = { sample_id : int; cmd : Merlin.Cmd.t } [@@deriving yojson]
 end

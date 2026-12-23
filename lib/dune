@@ -1,6 +1,6 @@
 (library
  (name merl_an)
  (public_name merl-an)
- (libraries ppxlib str unix fpath bos ptime rresult)
+ (libraries ppxlib str unix fpath bos ptime rresult merlin-lib.kernel)
  (preprocess
   (pps ppx_yojson_conv ppx_enumerate)))

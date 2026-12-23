@@ -73,11 +73,50 @@ module Response : sig
   (** Represents the response of an [ocamlmerlin] command *)
 
   val yojson_of_t : t -> Yojson.Safe.t
+  val t_of_yojson : Yojson.Safe.t -> t
 
   type value_class = Msg of string | Empty | Other
   type return_class = Return of value_class | Failure | Error | Exception
 
   val yojson_of_return_class : return_class -> Yojson.Safe.t
+
+  type timing = {
+    clock : int;
+    cpu : int;
+    query : int;
+    pp : int;
+    reader : int;
+    ppx : int;
+    typer : int;
+    error : int;
+  }
+
+  type typer_cache = Merlin_kernel.Mtyper.typer_cache_stats =
+    | Miss
+    | Hit of { reused : int; typed : int }
+
+  type hit_miss = { hit : int; miss : int }
+
+  type cache = {
+    reader_phase : string;
+    ppx_phase : string;
+    typer : typer_cache;
+    cmt : hit_miss;
+    cmi : hit_miss;
+  }
+
+  type t_ocaml = {
+    class_ : string;
+    value : Yojson.Safe.t option;
+    notifications : string list;
+    timing : timing;
+    heap_mbytes : int;
+    cache : cache;
+    query_num : int;
+  }
+
+  val t_ocaml_of_yojson : Yojson.Safe.t -> t_ocaml
+  (** Won't work on all [t]... la faute à {!crop_arbitrary_keys} *)
 
   val get_timing : t -> int
   (** Extracts the information about time consumption from an [ocamlmerlin]

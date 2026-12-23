@@ -33,6 +33,7 @@ module Yojson : sig
     include module type of Yojson.Safe
 
     val yojson_of_t : t -> t
+    val t_of_yojson : t -> t
   end
 end
 

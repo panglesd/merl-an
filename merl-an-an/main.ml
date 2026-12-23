@@ -1,19 +1,32 @@
 open Brr
 
-let results = Lwd.var []
 let ( !! ) = Jstr.v
 
-let table_of_cmds (results : (Merl_an.Data.Command.t, string) result list) =
+type parsed_response = {
+  sample_id : int;
+  cmd : Merl_an.Merlin.Cmd.t;
+  responses : Merl_an.Merlin.Response.t_ocaml list;
+}
+
+let results : (parsed_response, string) result list Lwd.var = Lwd.var []
+
+let table_of_cmds (results : (parsed_response, string) result list) =
   let td ?at string = El.td ?at [ El.txt (Jstr.v string) ] in
   let children =
     List.map
       (function
-        | Ok Merl_an.Data.Command.{ sample_id; cmd } ->
+        | Ok { sample_id; cmd; responses } ->
             let row =
               El.tr
                 [
                   td (string_of_int sample_id);
                   td (Merl_an.Merlin.Cmd.to_string cmd);
+                  td
+                    (String.concat ", "
+                    @@ List.map
+                         (fun { Merl_an.Merlin.Response.timing; _ } ->
+                           string_of_int timing.clock)
+                         responses);
                 ]
             in
             row
@@ -33,7 +46,20 @@ let cmds_of_file file =
            (fun json ->
              match Yojson.Safe.from_string json with
              | exception exn -> Error (Printexc.to_string exn)
-             | json -> Ok (Merl_an.Data.Command.t_of_yojson json))
+             | json ->
+                 let { Merl_an.Data.Query_response.sample_id; cmd; responses } =
+                   Merl_an.Data.Query_response.t_of_yojson json
+                 in
+                 Ok
+                   {
+                     sample_id;
+                     cmd;
+                     responses =
+                       List.map
+                         Merl_an.Merlin.Response.(
+                           fun x -> t_ocaml_of_yojson (yojson_of_t x))
+                         responses;
+                   })
            all_json
 
 open Fut.Syntax

@@ -73,7 +73,7 @@ module Query_response = struct
     cmd : Merlin.Cmd.t;
     responses : Merlin.Response.t list;
   }
-  [@@deriving yojson_of]
+  [@@deriving yojson]
 
   (* FIXME: print the sample repeats in a separate json field *)
   let pp ppf data =

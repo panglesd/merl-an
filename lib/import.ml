@@ -47,6 +47,7 @@ module Yojson = struct
     include Yojson.Safe
 
     let yojson_of_t = Fun.id
+    let t_of_yojson = Fun.id
   end
 end
 

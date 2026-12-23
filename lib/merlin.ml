@@ -150,12 +150,13 @@ end
 
 module Response = struct
   type t = Yojson.Safe.t
-  type value_class = Msg of string | Empty | Other [@@deriving yojson_of]
+  type value_class = Msg of string | Empty | Other [@@deriving yojson]
 
   type return_class = Return of value_class | Failure | Error | Exception
-  [@@deriving yojson_of]
+  [@@deriving yojson]
 
   let yojson_of_t x = x
+  let t_of_yojson x = x
 
   let crop_arbitrary_keys keys = function
     | `Assoc answer ->
@@ -170,6 +171,59 @@ module Response = struct
         failwith
           "Error while cropping merlin response: reponse should be an \
            association list."
+
+  (* Came from merlin/.../new_merlin.ml and merlin/.../mpipeline.ml. Fortunately
+     we can just use ppx_deriving_yojson. *)
+  type timing = {
+    clock : int;
+    cpu : int;
+    query : int;
+    pp : int;
+    reader : int;
+    ppx : int;
+    typer : int;
+    error : int;
+  }
+  [@@deriving of_yojson]
+
+  type typer_cache = Merlin_kernel.Mtyper.typer_cache_stats =
+    | Miss
+    | Hit of { reused : int; typed : int }
+
+  (* Unfortunately written by hand: Merlin's encoding isn't the one [of_yojson]
+     derives. *)
+  let typer_cache_of_yojson = function
+    | `String "miss" -> Miss
+    | `Assoc [ ("reused", `Int reused); ("typed", `Int typed) ] ->
+        Hit { reused; typed }
+    | json ->
+        Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error
+          "typer_cache_of_yojson: unexpected typer cache stats" json
+
+  type hit_miss = { hit : int; miss : int } [@@deriving of_yojson]
+
+  (* Came from [cache_information] in merlin/.../mpipeline.ml *)
+  type cache = {
+    reader_phase : string;
+    ppx_phase : string;
+    typer : typer_cache;
+    cmt : hit_miss;
+    cmi : hit_miss;
+  }
+  [@@deriving of_yojson]
+
+  (* Came from merlin/.../new_merlin.ml *)
+  type t_ocaml = {
+    class_ : string; [@key "class"]
+    value : Yojson.Safe.t option; [@yojson.option]
+    notifications : string list;
+    timing : timing;
+    heap_mbytes : int;
+    cache : cache;
+    query_num : int;
+  }
+  [@@deriving of_yojson]
+  (** Won't work on all [t]... la faute à {!crop_arbitrary_keys} *)
 
   let get_timing = function
     | `Assoc answer -> (
