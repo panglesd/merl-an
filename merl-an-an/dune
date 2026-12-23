@@ -1,6 +1,6 @@
 (executable
  (name main)
- (libraries brr yojson merl-an)
+ (libraries brr brr-lwd yojson merl-an)
  (modes js))
 
 (rule

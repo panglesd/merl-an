@@ -1,5 +1,6 @@
 open Brr
 
+let results = Lwd.var []
 let ( !! ) = Jstr.v
 
 let table_of_cmds (results : (Merl_an.Data.Command.t, string) result list) =
@@ -37,7 +38,15 @@ let cmds_of_file file =
 
 open Fut.Syntax
 
+let main_el =
+  let open Lwd_infix in
+  let$ cmds = Lwd.get results in
+  table_of_cmds cmds
+
 let main _ev =
+  let _ : Brr_lwd.Elwd.root =
+    Brr_lwd.Elwd.append_child (Document.body G.document) main_el
+  in
   let input = El.find_first_by_selector !!"#file-input" |> Option.get in
   let _listener =
     Ev.listen Ev.change
@@ -45,11 +54,9 @@ let main _ev =
         match El.Input.files input with
         | [] | _ :: _ :: _ -> Console.error [ "Too many files selected" ]
         | [ file ] ->
-            Fut.await (cmds_of_file file) @@ fun cmds ->
-            let cmds_table = table_of_cmds cmds in
-            El.append_children (Document.body G.document) [ cmds_table ])
+            Fut.await (cmds_of_file file) @@ fun cmds -> Lwd.set results cmds)
       (El.as_target input)
   in
   ()
 
-let _unlistener = Ev.listen Ev.load main (Document.as_target G.document)
+let _unlistener = Ev.listen Ev.load main (Window.as_target G.window)

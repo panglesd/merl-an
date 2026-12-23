@@ -20,6 +20,9 @@ depends: [
   "ppx_enumerate"
   "ppx_yojson_conv"
   "ptime"
+  "js_of_ocaml-compiler"
+  "brr"
+  "brr-lwd"
   "merlin-lib"
   "dot-merlin-reader"
   "merlin" {with-test}
@@ -43,3 +46,7 @@ build: [
 ]
 dev-repo: "git+https://github.com/pitag-ha/merl-an.git"
 x-maintenance-intent: ["(latest)"]
+pin-depends: [
+  ["brr-lwd.0.5" "git+https://github.com/panglesd/lwd.git#5aab30ccf304a2f38d38a5844cd02d00b3d822f9"]
+  ["lwd.0.5" "git+https://github.com/panglesd/lwd.git#5aab30ccf304a2f38d38a5844cd02d00b3d822f9"]
+]

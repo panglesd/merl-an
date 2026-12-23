@@ -1,0 +1,4 @@
+pin-depends: [
+  ["brr-lwd.0.5" "git+https://github.com/panglesd/lwd.git#5aab30ccf304a2f38d38a5844cd02d00b3d822f9"]
+  ["lwd.0.5" "git+https://github.com/panglesd/lwd.git#5aab30ccf304a2f38d38a5844cd02d00b3d822f9"]
+]

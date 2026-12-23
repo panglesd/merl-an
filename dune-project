@@ -34,7 +34,7 @@
   ptime
   js_of_ocaml-compiler
   brr
-  ppx_blob
+  brr-lwd
   merlin-lib
   dot-merlin-reader
   (merlin :with-test)
